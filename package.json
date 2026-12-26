@@ -1,0 +1,21 @@
+{
+  "name": "leafread",
+  "version": "1.0.0",
+  "description": "Ultra-lightweight offline cross-platform book and document reader PWA and Android app",
+  "type": "module",
+  "scripts": {
+    "setup": "node scripts/setup-vendor.mjs && node scripts/generate-samples.mjs",
+    "cap:sync": "npm run setup && npx cap sync android",
+    "android:icons": "node scripts/generate-android-icons.mjs",
+    "start": "node server.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "7.6.11",
+    "@capacitor/core": "7.6.11"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "7.6.11",
+    "fflate": "0.8.4",
+    "pdfjs-dist": "4.10.38"
+  }
+}

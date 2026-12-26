@@ -1,0 +1,345 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="night" data-page-filter="none">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=5, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="description" content="Ultra-lightweight offline book and document reader for PDF, Word (.docx), EPUB, CBZ, Markdown, TXT, and images.">
+  <title>LeafRead - Lightweight Offline Reader</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
+  <link rel="stylesheet" href="./css/styles.css">
+</head>
+<body class="in-library">
+  <!-- Hidden file inputs -->
+  <input
+    type="file"
+    id="fileInput"
+    hidden
+    multiple
+    accept=".pdf,.docx,.doc,.epub,.cbz,.zip,.txt,.md,.markdown,image/*"
+  >
+  <input
+    type="file"
+    id="folderInput"
+    hidden
+    webkitdirectory
+    directory
+    multiple
+  >
+
+  <!-- Main Reader Viewport -->
+  <main id="viewerStage" class="viewer-stage" aria-label="Document reading area" tabindex="0"></main>
+
+  <!-- Subtle Edge Tap Hints (briefly visible on book open) -->
+  <div id="tapHint" class="tap-hint" aria-hidden="true">
+    <div class="tap-hint-zone">Prev</div>
+    <div class="tap-hint-zone tap-hint-center">Menu</div>
+    <div class="tap-hint-zone">Next</div>
+  </div>
+
+  <!-- Top HUD Bar -->
+  <header id="topHud" class="hud hud-top" role="toolbar" aria-label="Reader toolbar">
+    <div class="hud-group hud-left">
+      <button id="homeBtn" class="icon-btn" title="Library / Open another file (Esc)" aria-label="Library">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 10.5L12 3l9 7.5"></path>
+          <path d="M5 9.5V20a1 1 0 0 0 1 1h4.5v-6h3v6H18a1 1 0 0 0 1-1V9.5"></path>
+        </svg>
+      </button>
+      <div class="book-title-wrap">
+        <span id="bookTitle" class="book-title">LeafRead</span>
+      </div>
+    </div>
+
+    <div class="hud-group hud-right">
+      <button id="modeQuickBtn" class="pill-btn" title="Cycle reading format (1-4)">
+        <span id="modeQuickLabel">1-Page</span>
+      </button>
+      <button id="splitQuickBtn" class="pill-btn pill-accent" title="Cycle landscape page split (S)">
+        <span id="splitQuickLabel">Split: Half</span>
+      </button>
+      <button id="tocBtn" class="icon-btn" title="Table of Contents" aria-label="Table of Contents" hidden>
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <path d="M4 6h16M4 12h12M4 18h14"></path>
+        </svg>
+      </button>
+      <div class="zoom-cluster hide-mobile">
+        <button id="zoomOutBtn" class="icon-btn icon-sm" title="Zoom out" aria-label="Zoom out">-</button>
+        <span id="zoomLabel" class="zoom-label">100%</span>
+        <button id="zoomInBtn" class="icon-btn icon-sm" title="Zoom in" aria-label="Zoom in">+</button>
+      </div>
+      <button id="fullscreenBtn" class="icon-btn hide-mobile" title="Toggle fullscreen (F)" aria-label="Toggle fullscreen">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path>
+        </svg>
+      </button>
+      <button id="settingsBtn" class="icon-btn" title="Reader settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Bottom HUD Bar -->
+  <footer id="bottomHud" class="hud hud-bottom" role="toolbar" aria-label="Page navigation">
+    <button id="prevBtn" class="icon-btn" title="Previous page" aria-label="Previous page">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M15 18l-6-6 6-6"></path>
+      </svg>
+    </button>
+
+    <div class="scrubber-wrap">
+      <input id="pageSlider" class="page-slider" type="range" min="1" max="1" value="1" aria-label="Page scrubber">
+      <div class="page-meta">
+        <button id="pageJumpBtn" class="page-indicator" title="Click to jump to page">Page 1 / 1</button>
+        <input id="pageJumpInput" class="page-jump-input" type="number" min="1" max="1" hidden aria-label="Jump to page number">
+        <span id="pageSubLabel" class="page-sub-label"></span>
+      </div>
+    </div>
+
+    <button id="nextBtn" class="icon-btn" title="Next page" aria-label="Next page">
+      <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 18l6-6-6-6"></path>
+      </svg>
+    </button>
+  </footer>
+
+  <!-- Library / Welcome Screen Overlay -->
+  <section id="libraryOverlay" class="library-overlay" aria-label="LeafRead Library">
+    <div class="library-card">
+      <div class="brand-row">
+        <img src="./icons/icon.svg" alt="" class="brand-icon" width="44" height="44">
+        <div>
+          <h1 class="brand-title">LeafRead</h1>
+          <p class="brand-sub">Ultra-light offline reader for PDF, Word, EPUB, comics, Markdown, and images.</p>
+        </div>
+        <span id="offlineBadge" class="status-badge" hidden>Offline Ready</span>
+      </div>
+
+      <div id="dropZone" class="drop-zone">
+        <div class="drop-actions">
+          <button id="openFileBtn" class="btn-primary">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <path d="M14 2v6h6M12 18v-6M9 15h6"></path>
+            </svg>
+            Open Book or Document
+          </button>
+          <button id="openFolderBtn" class="btn-secondary">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+            </svg>
+            Open Image Folder
+          </button>
+          <button id="installBtn" class="btn-secondary btn-install" hidden>
+            Install Offline App
+          </button>
+        </div>
+        <p class="drop-hint">Or drag and drop files / image folders anywhere here. 100% local in your browser - nothing is uploaded.</p>
+        <div class="format-chips">
+          <span>.pdf</span>
+          <span>.docx</span>
+          <span>.epub</span>
+          <span>.cbz</span>
+          <span>.md / .txt</span>
+          <span>Images</span>
+        </div>
+      </div>
+
+      <div class="library-section">
+        <h2 class="section-heading">Quick Demo Samples</h2>
+        <div class="sample-grid">
+          <button class="sample-btn" data-sample="./samples/sample-book.pdf" data-name="sample-book.pdf">
+            <span class="sample-tag">PDF</span>
+            <span class="sample-label">PDF Book + Landscape Spread</span>
+          </button>
+          <button class="sample-btn" data-sample="./samples/sample-doc.docx" data-name="sample-doc.docx">
+            <span class="sample-tag">DOCX</span>
+            <span class="sample-label">Word .docx + Wide Image</span>
+          </button>
+          <button class="sample-btn" data-sample="./samples/sample-ebook.epub" data-name="sample-ebook.epub">
+            <span class="sample-tag">EPUB</span>
+            <span class="sample-label">EPUB E-Book</span>
+          </button>
+          <button class="sample-btn" data-sample="./samples/sample-comic.cbz" data-name="sample-comic.cbz">
+            <span class="sample-tag">CBZ</span>
+            <span class="sample-label">Comic .cbz</span>
+          </button>
+          <button class="sample-btn" data-sample="./samples/sample-notes.md" data-name="sample-notes.md">
+            <span class="sample-tag">MD</span>
+            <span class="sample-label">Markdown Notes</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="recentSection" class="library-section" hidden>
+        <h2 class="section-heading">Recent Reading</h2>
+        <ul id="recentList" class="recent-list"></ul>
+      </div>
+
+      <div class="library-section tip-row">
+        <button id="resumeBtn" class="btn-secondary btn-sm" hidden>Back to Current Book</button>
+        <span class="tip-text">Tip: Tap left/right edges to turn pages, center to toggle menu. Landscape spreads split in half automatically.</span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Loading & Error Overlay -->
+  <div id="loadingOverlay" class="loading-overlay" hidden>
+    <div class="spinner"></div>
+    <p id="loadingText">Opening book...</p>
+  </div>
+
+  <!-- Toast Notice -->
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <!-- Drawer Backdrop -->
+  <div id="drawerBackdrop" class="drawer-backdrop" hidden></div>
+
+  <!-- Settings Drawer -->
+  <aside id="settingsDrawer" class="drawer drawer-right" aria-label="Reader Settings" hidden>
+    <div class="drawer-header">
+      <h2>Reading Settings</h2>
+      <button id="closeSettingsBtn" class="icon-btn" aria-label="Close settings">x</button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="setting-group">
+        <label class="setting-label">Reading Format</label>
+        <div class="seg-grid seg-2">
+          <button class="seg-btn" data-set="mode" data-val="single">1-Page Book</button>
+          <button class="seg-btn" data-set="mode" data-val="double">2-Page Spread</button>
+          <button class="seg-btn" data-set="mode" data-val="webtoon">Webtoon Strip</button>
+          <button class="seg-btn" data-set="mode" data-val="fit-width">Fit-Width Page</button>
+        </div>
+      </div>
+
+      <div class="setting-group" id="webtoonGapGroup" hidden>
+        <label class="setting-label">Webtoon Page Gap</label>
+        <div class="seg-grid seg-3">
+          <button class="seg-btn" data-set="webtoonGap" data-val="0">0px</button>
+          <button class="seg-btn" data-set="webtoonGap" data-val="8">8px</button>
+          <button class="seg-btn" data-set="webtoonGap" data-val="16">16px</button>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <label class="setting-label">Landscape Page Split</label>
+        <div class="seg-grid seg-3">
+          <button class="seg-btn" data-set="splitMode" data-val="half">Half (2p)</button>
+          <button class="seg-btn" data-set="splitMode" data-val="auto-multi">Auto Multi</button>
+          <button class="seg-btn" data-set="splitMode" data-val="off">Off</button>
+        </div>
+        <p class="setting-note">Splits wide landscape pages and images into portrait pages read 1 at a time.</p>
+      </div>
+
+      <div class="setting-group" id="splitOptionsGroup">
+        <div class="setting-row-inline">
+          <label class="setting-label-sm">Threshold</label>
+          <div class="seg-grid seg-4">
+            <button class="seg-btn seg-xs" data-set="splitThreshold" data-val="1.15">1.15x</button>
+            <button class="seg-btn seg-xs" data-set="splitThreshold" data-val="1.2">1.20x</button>
+            <button class="seg-btn seg-xs" data-set="splitThreshold" data-val="1.35">1.35x</button>
+            <button class="seg-btn seg-xs" data-set="splitThreshold" data-val="1.5">1.50x</button>
+          </div>
+        </div>
+        <div class="setting-row-inline">
+          <label class="setting-label-sm">Spine Overlap</label>
+          <div class="seg-grid seg-3">
+            <button class="seg-btn seg-xs" data-set="splitOverlap" data-val="0">0%</button>
+            <button class="seg-btn seg-xs" data-set="splitOverlap" data-val="0.02">2%</button>
+            <button class="seg-btn seg-xs" data-set="splitOverlap" data-val="0.04">4%</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <label class="setting-label">Reading Direction</label>
+        <div class="seg-grid seg-2">
+          <button class="seg-btn" data-set="direction" data-val="ltr">Left -> Right (Book)</button>
+          <button class="seg-btn" data-set="direction" data-val="rtl">Right -> Left (Manga)</button>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <label class="toggle-row">
+          <span>First page is solo cover (2-Page mode)</span>
+          <input type="checkbox" id="coverSoloToggle">
+        </label>
+      </div>
+
+      <div class="setting-group">
+        <label class="setting-label">Theme</label>
+        <div class="seg-grid seg-4">
+          <button class="seg-btn seg-xs" data-set="theme" data-val="paper">Paper</button>
+          <button class="seg-btn seg-xs" data-set="theme" data-val="sepia">Sepia</button>
+          <button class="seg-btn seg-xs" data-set="theme" data-val="night">Night</button>
+          <button class="seg-btn seg-xs" data-set="theme" data-val="amoled">AMOLED</button>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <label class="setting-label">Page Filter (PDF / Images)</label>
+        <div class="seg-grid seg-3">
+          <button class="seg-btn" data-set="pageFilter" data-val="none">Original</button>
+          <button class="seg-btn" data-set="pageFilter" data-val="sepia">Warm Sepia</button>
+          <button class="seg-btn" data-set="pageFilter" data-val="invert">Night Invert</button>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <label class="setting-label">Typography (Word / EPUB / Text)</label>
+        <div class="seg-grid seg-3">
+          <button class="seg-btn" data-set="fontFamily" data-val="serif">Serif</button>
+          <button class="seg-btn" data-set="fontFamily" data-val="sans">Sans</button>
+          <button class="seg-btn" data-set="fontFamily" data-val="mono">Mono</button>
+        </div>
+        <div class="setting-row-inline">
+          <label class="setting-label-sm">Font Size</label>
+          <div class="stepper">
+            <button id="fontDecBtn" class="seg-btn seg-xs">-</button>
+            <span id="fontSizeVal">18px</span>
+            <button id="fontIncBtn" class="seg-btn seg-xs">+</button>
+          </div>
+        </div>
+        <div class="setting-row-inline">
+          <label class="setting-label-sm">Line Spacing</label>
+          <div class="seg-grid seg-3">
+            <button class="seg-btn seg-xs" data-set="lineHeight" data-val="1.45">Tight</button>
+            <button class="seg-btn seg-xs" data-set="lineHeight" data-val="1.65">Normal</button>
+            <button class="seg-btn seg-xs" data-set="lineHeight" data-val="1.9">Airy</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="setting-group">
+        <label class="setting-label">Memory / Render Quality (DPR Cap)</label>
+        <div class="seg-grid seg-3">
+          <button class="seg-btn seg-xs" data-set="dprCap" data-val="1.25">Slim 1.25x</button>
+          <button class="seg-btn seg-xs" data-set="dprCap" data-val="1.75">Bal 1.75x</button>
+          <button class="seg-btn seg-xs" data-set="dprCap" data-val="2.5">Crisp 2.5x</button>
+        </div>
+      </div>
+    </div>
+  </aside>
+
+  <!-- TOC Drawer -->
+  <aside id="tocDrawer" class="drawer drawer-left" aria-label="Table of Contents" hidden>
+    <div class="drawer-header">
+      <h2>Contents</h2>
+      <button id="closeTocBtn" class="icon-btn" aria-label="Close table of contents">x</button>
+    </div>
+    <div class="drawer-body">
+      <ul id="tocList" class="toc-list"></ul>
+    </div>
+  </aside>
+
+  <script type="module" src="./js/app.js"></script>
+</body>
+</html>

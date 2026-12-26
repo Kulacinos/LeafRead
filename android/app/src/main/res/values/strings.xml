@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">LeafRead</string>
+    <string name="title_activity_main">LeafRead</string>
+    <string name="package_name">com.leafread.app</string>
+    <string name="custom_url_scheme">com.leafread.app</string>
+</resources>

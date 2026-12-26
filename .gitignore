@@ -1,0 +1,21 @@
+# Dependencies
+node_modules/
+
+# Generated web vendor bundles & demo samples (rebuilt by npm run cap:sync)
+public/vendor/
+public/samples/
+
+# Capacitor / Gradle build outputs
+android/.gradle/
+android/build/
+android/app/build/
+android/app/src/main/assets/public/
+android/capacitor-cordova-android-plugins/
+android/local.properties
+LeafRead.apk
+
+# IDE / OS
+*.iml
+.idea/
+.DS_Store
+Thumbs.db
