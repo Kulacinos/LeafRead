@@ -686,15 +686,13 @@ body.in-library .hud {
   z-index: 30;
   background: var(--bg);
   overflow-y: auto;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
+  display: block;
   padding: max(20px, var(--safe-top)) 16px max(24px, var(--safe-bottom));
 }
 
 .library-card {
   width: min(100%, 720px);
-  margin: auto 0;
+  margin: 0 auto;
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 16px;

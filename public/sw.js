@@ -1,4 +1,4 @@
-const CACHE_NAME = 'leafread-shell-v2';
+const CACHE_NAME = 'leafread-shell-v3';
 
 // Strictly core shell + offline parsers (excludes ./samples/* to keep install tiny)
 const PRECACHE_URLS = [
