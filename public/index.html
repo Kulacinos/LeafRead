@@ -152,6 +152,22 @@
         </div>
       </div>
 
+      <div class="library-section cloud-box">
+        <h2 class="section-heading">Stream from Google Drive or URL (Zero Local Storage)</h2>
+        <form id="cloudForm" class="cloud-form">
+          <input
+            id="cloudUrlInput"
+            class="cloud-input"
+            type="text"
+            inputmode="url"
+            placeholder="Paste open Google Drive link, Google Doc, Dropbox, or PDF/DOCX/EPUB URL..."
+            autocomplete="off"
+          >
+          <button id="openCloudBtn" type="submit" class="btn-primary btn-cloud">Stream</button>
+        </form>
+        <p class="cloud-note">Streams directly in temporary memory without saving to your device. Set Google Drive files to "Anyone with the link" (or on Android tap Open with -&gt; LeafRead inside Google Drive).</p>
+      </div>
+
       <div class="library-section">
         <h2 class="section-heading">Quick Demo Samples</h2>
         <div class="sample-grid">

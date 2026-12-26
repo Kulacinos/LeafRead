@@ -10,6 +10,16 @@ Supports PDF, Word (.docx), EPUB, CBZ comics, Markdown, TXT, and images with:
 - Automatic Landscape Page and Image Splitting (Half 2p / Auto Multi / Off)
 - Reading Direction: Left -> Right (Book) or Right -> Left (Manga)
 - Paper, Sepia, Night, and AMOLED themes + CSS night invert / warm sepia filters
+- Stream PDFs & documents directly from open Google Drive links, Google Docs/Slides, Dropbox, GitHub, or any direct URL with zero local storage burden
+
+## Stream from Google Drive (Zero Local Storage)
+
+1. In Google Drive, set the file sharing to **Anyone with the link (Viewer)**.
+2. Copy the share link and paste it into **Stream from Google Drive or URL** in the LeafRead Library screen, then tap **Stream**.
+   - PDFs stream in 64 KB range chunks on demand without saving the file to disk.
+   - Word (.docx), EPUB, CBZ, Markdown, TXT, and images read directly in temporary memory.
+   - Recent Reading stores only the link + last page so tapping **Open** re-streams right back to your page.
+3. On Android APK, you can also open any file inside the Google Drive app and tap **Open with -> LeafRead** to stream directly via Android's `content://` provider without copying the file into LeafRead storage.
 
 ## Get the Android APK (Cloud Build via GitHub Actions)
 

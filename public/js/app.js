@@ -73,6 +73,7 @@ let activeBookKey = null;
 let activeBookName = '';
 let activeBookSize = 0;
 let activeFormat = '';
+let activeCloudUrl = null;
 let lastRenderState = { index: 0, total: 1, zoom: 1, labelSuffix: '', anchor: null };
 let toastTimer = 0;
 let deferredInstallPrompt = null;
@@ -155,6 +156,7 @@ function updateHud(state) {
       name: activeBookName,
       size: activeBookSize,
       format: activeFormat,
+      cloudUrl: activeCloudUrl || null,
       displayPage,
       totalPages: total,
       sourceIndex: state.anchor?.sourceIndex ?? 0,
@@ -252,7 +254,8 @@ function renderRecentList() {
     nameEl.textContent = item.name;
     const subEl = document.createElement('div');
     subEl.className = 'recent-sub';
-    subEl.textContent = `${(item.format || '').toUpperCase()} - Page ${item.displayPage || 1} / ${item.totalPages || '?'}`;
+    const cloudTag = item.cloudUrl ? '[CLOUD] ' : '';
+    subEl.textContent = `${cloudTag}${(item.format || '').toUpperCase()} - Page ${item.displayPage || 1} / ${item.totalPages || '?'}`;
     meta.append(nameEl, subEl);
 
     const actions = document.createElement('div');
@@ -263,6 +266,10 @@ function renderRecentList() {
     reopenBtn.className = 'btn-secondary btn-sm';
     reopenBtn.textContent = 'Open';
     reopenBtn.addEventListener('click', async () => {
+      if (item.cloudUrl) {
+        await handleOpenCloudUrl(item.cloudUrl);
+        return;
+      }
       const handle = await loadFileHandle(item.key);
       if (handle) {
         try {
@@ -313,11 +320,62 @@ function destroyActive() {
   }
 }
 
-async function openFiles(rawFiles, fileHandle = null) {
+function mountAdapter({ adapter, bookName, bookSize, format, cloudUrl = null, fileHandle = null }) {
+  destroyActive();
+  activeAdapter = adapter;
+  activeBookName = bookName;
+  activeBookSize = bookSize;
+  activeFormat = format;
+  activeCloudUrl = cloudUrl || null;
+  activeBookKey = makeBookKey(cloudUrl ? `cloud:${cloudUrl}` : bookName, bookSize);
+
+  if (fileHandle) {
+    void saveFileHandle(activeBookKey, fileHandle);
+  }
+
+  bookTitleEl.textContent = adapter.title || bookName;
+  renderToc(adapter.toc || []);
+  hideLibrary();
+
+  if (adapter.type === 'fixed') {
+    activeRenderer = createFixedRenderer({
+      stage,
+      adapter,
+      settings,
+      onStateChange: updateHud,
+    });
+  } else {
+    activeRenderer = createReflowRenderer({
+      stage,
+      adapter,
+      settings,
+      onStateChange: updateHud,
+    });
+  }
+
+  const saved = loadProgress(activeBookKey);
+  const initialAnchor = saved
+    ? { sourceIndex: saved.sourceIndex || 0, part: saved.part || 0, ratio: saved.ratio || 0 }
+    : { sourceIndex: 0, part: 0, ratio: 0 };
+
+  // Wait a frame so #viewerStage has measured dimensions
+  requestAnimationFrame(() => {
+    if (activeRenderer) {
+      activeRenderer.goToAnchor(initialAnchor);
+      if (saved && (saved.displayPage || 1) > 1) {
+        showToast(`Resumed at Page ${saved.displayPage}`);
+      } else {
+        showTapHintBriefly();
+      }
+    }
+  });
+}
+
+async function openFiles(rawFiles, fileHandle = null, options = {}) {
   const files = Array.from(rawFiles || []).filter(Boolean);
   if (!files.length) return;
 
-  setLoading(true, 'Opening document...');
+  setLoading(true, options.cloudUrl ? 'Opening streamed document...' : 'Opening document...');
   try {
     let adapter = null;
     let bookName = files[0].name;
@@ -373,56 +431,98 @@ async function openFiles(rawFiles, fileHandle = null) {
       }
     }
 
-    destroyActive();
-    activeAdapter = adapter;
-    activeBookName = bookName;
-    activeBookSize = bookSize;
-    activeFormat = format;
-    activeBookKey = makeBookKey(bookName, bookSize);
-
-    if (fileHandle) {
-      void saveFileHandle(activeBookKey, fileHandle);
-    }
-
-    bookTitleEl.textContent = adapter.title || bookName;
-    renderToc(adapter.toc || []);
-    hideLibrary();
-
-    if (adapter.type === 'fixed') {
-      activeRenderer = createFixedRenderer({
-        stage,
-        adapter,
-        settings,
-        onStateChange: updateHud,
-      });
-    } else {
-      activeRenderer = createReflowRenderer({
-        stage,
-        adapter,
-        settings,
-        onStateChange: updateHud,
-      });
-    }
-
-    const saved = loadProgress(activeBookKey);
-    const initialAnchor = saved
-      ? { sourceIndex: saved.sourceIndex || 0, part: saved.part || 0, ratio: saved.ratio || 0 }
-      : { sourceIndex: 0, part: 0, ratio: 0 };
-
-    // Wait a frame so #viewerStage has measured dimensions
-    requestAnimationFrame(() => {
-      if (activeRenderer) {
-        activeRenderer.goToAnchor(initialAnchor);
-        if (saved && (saved.displayPage || 1) > 1) {
-          showToast(`Resumed at Page ${saved.displayPage}`);
-        } else {
-          showTapHintBriefly();
-        }
-      }
+    mountAdapter({
+      adapter,
+      bookName,
+      bookSize,
+      format,
+      cloudUrl: options.cloudUrl || null,
+      fileHandle,
     });
   } catch (err) {
     console.error(err);
     showToast(err?.message || 'Failed to open file.', 4500);
+  } finally {
+    setLoading(false);
+  }
+}
+
+async function openStreamResult(result) {
+  const onDimensionsUpdated = () => {
+    if (activeRenderer && activeRenderer.onDimensionsUpdated) {
+      activeRenderer.onDimensionsUpdated();
+    }
+  };
+
+  if (result.kind === 'pdf-stream') {
+    const { createPdfAdapter } = await import('./parsers/pdf-adapter.js');
+    const adapter = await createPdfAdapter(
+      { url: result.url, name: result.name, size: result.size },
+      { onDimensionsUpdated },
+    );
+    mountAdapter({
+      adapter,
+      bookName: result.name,
+      bookSize: result.size || 0,
+      format: 'pdf',
+      cloudUrl: result.cloudUrl || null,
+    });
+    return;
+  }
+
+  if (result.kind === 'pdf-bytes') {
+    const { createPdfAdapter } = await import('./parsers/pdf-adapter.js');
+    const adapter = await createPdfAdapter(
+      { data: result.bytes, name: result.name },
+      { onDimensionsUpdated },
+    );
+    mountAdapter({
+      adapter,
+      bookName: result.name,
+      bookSize: result.size || result.bytes.byteLength,
+      format: 'pdf',
+      cloudUrl: result.cloudUrl || null,
+    });
+    return;
+  }
+
+  await openFiles([result.file], null, { cloudUrl: result.cloudUrl || null });
+}
+
+async function handleOpenCloudUrl(rawUrl) {
+  const trimmed = String(rawUrl || '').trim();
+  if (!trimmed) {
+    showToast('Paste a Google Drive link or document URL first.');
+    return;
+  }
+
+  setLoading(true, 'Streaming from cloud (no local storage used)...');
+  try {
+    const { openCloudUrl } = await import('./cloud-loader.js');
+    const result = await openCloudUrl(trimmed, {
+      onProgress: (msg) => setLoading(true, msg),
+    });
+    await openStreamResult(result);
+    if ($('cloudUrlInput')) $('cloudUrlInput').value = '';
+  } catch (err) {
+    console.error(err);
+    showToast(err?.message || 'Failed to stream cloud link.', 5200);
+  } finally {
+    setLoading(false);
+  }
+}
+
+async function handleAndroidIntentIfPresent() {
+  if (!isNativeApp) return;
+  try {
+    const { checkAndroidIntentStream } = await import('./cloud-loader.js');
+    const result = await checkAndroidIntentStream();
+    if (!result) return;
+    setLoading(true, `Opening shared file "${result.name}"...`);
+    await openStreamResult(result);
+  } catch (err) {
+    console.error(err);
+    showToast(err?.message || 'Could not open shared file.', 4500);
   } finally {
     setLoading(false);
   }
@@ -802,6 +902,14 @@ function init() {
     btn.addEventListener('click', () => void openSample(btn.dataset.sample, btn.dataset.name));
   });
 
+  const cloudForm = $('cloudForm');
+  if (cloudForm) {
+    cloudForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      void handleOpenCloudUrl($('cloudUrlInput').value);
+    });
+  }
+
   resumeBtn.addEventListener('click', hideLibrary);
   $('homeBtn').addEventListener('click', () => {
     if (hasReaderHistoryEntry) {
@@ -964,6 +1072,8 @@ function init() {
         .then((regs) => regs.forEach((r) => r.unregister()))
         .catch(() => {});
     }
+    window.addEventListener('leafreadIntentReady', () => void handleAndroidIntentIfPresent());
+    void handleAndroidIntentIfPresent();
   } else if ('serviceWorker' in navigator) {
     navigator.serviceWorker
       .register('./sw.js', { scope: './' })
@@ -974,6 +1084,12 @@ function init() {
       .catch(() => {
         // Silent in environments blocking SW
       });
+  }
+
+  // Optional ?url=... auto-stream query parameter
+  const initialCloudUrl = new URLSearchParams(window.location.search).get('url');
+  if (initialCloudUrl) {
+    void handleOpenCloudUrl(initialCloudUrl);
   }
 }
 

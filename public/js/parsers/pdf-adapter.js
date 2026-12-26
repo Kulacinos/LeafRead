@@ -38,17 +38,55 @@ async function resolveOutline(doc, items, depth = 0, out = []) {
   return out;
 }
 
-export async function createPdfAdapter(file, { onDimensionsUpdated } = {}) {
+export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
   const pdfjsLib = await loadPdfJs();
-  const data = new Uint8Array(await file.arrayBuffer());
+  const isStreamUrl = Boolean(input && typeof input === 'object' && typeof input.url === 'string');
+  const title = isStreamUrl
+    ? input.name || 'Cloud PDF'
+    : input instanceof Uint8Array
+      ? 'Cloud PDF'
+      : input?.name || 'Document.pdf';
 
-  const loadingTask = pdfjsLib.getDocument({
-    data,
-    useSystemFonts: true,
-    isEvalSupported: false,
-  });
+  let doc;
+  if (isStreamUrl) {
+    try {
+      const loadingTask = pdfjsLib.getDocument({
+        url: input.url,
+        rangeChunkSize: 65536,
+        disableAutoFetch: true,
+        disableStream: false,
+        useSystemFonts: true,
+        isEvalSupported: false,
+      });
+      doc = await loadingTask.promise;
+    } catch {
+      // Fallback: stream full bytes into RAM (no disk storage) if Range fails
+      const r = await fetch(input.url, { cache: 'no-store' });
+      if (!r.ok) {
+        throw new Error(`Could not stream PDF (HTTP ${r.status}).`);
+      }
+      const bytes = new Uint8Array(await r.arrayBuffer());
+      const fallbackTask = pdfjsLib.getDocument({
+        data: bytes,
+        useSystemFonts: true,
+        isEvalSupported: false,
+      });
+      doc = await fallbackTask.promise;
+    }
+  } else {
+    const data = input?.data instanceof Uint8Array
+      ? input.data
+      : input instanceof Uint8Array
+        ? input
+        : new Uint8Array(await input.arrayBuffer());
+    const loadingTask = pdfjsLib.getDocument({
+      data,
+      useSystemFonts: true,
+      isEvalSupported: false,
+    });
+    doc = await loadingTask.promise;
+  }
 
-  const doc = await loadingTask.promise;
   const numPages = doc.numPages;
   const abortCtrl = new AbortController();
 
@@ -74,29 +112,39 @@ export async function createPdfAdapter(file, { onDimensionsUpdated } = {}) {
     toc = [];
   }
 
-  // Probe remaining page dimensions asynchronously in small batches
-  const probePromise = (async () => {
-    const batchSize = 15;
-    for (let i = 1; i < numPages; i += batchSize) {
-      if (abortCtrl.signal.aborted) return;
-      const sliceEnd = Math.min(numPages, i + batchSize);
-      let changed = false;
-      for (let j = i; j < sliceEnd; j++) {
-        if (abortCtrl.signal.aborted) return;
-        try {
-          const p = await doc.getPage(j + 1);
-          const vp = p.getViewport({ scale: 1 });
-          if (Math.abs(vp.width - sourcePages[j].width) > 0.5 || Math.abs(vp.height - sourcePages[j].height) > 0.5) {
-            sourcePages[j].width = Math.max(1, vp.width);
-            sourcePages[j].height = Math.max(1, vp.height);
-            changed = true;
-          }
-          p.cleanup();
-        } catch {
-          // Keep fallback dims
+  async function probePageRange(startIdx, endIdx) {
+    let changed = false;
+    const clampedEnd = Math.min(numPages, endIdx);
+    for (let j = Math.max(0, startIdx); j < clampedEnd; j++) {
+      if (abortCtrl.signal.aborted) return false;
+      if (sourcePages[j].probed) continue;
+      try {
+        const p = await doc.getPage(j + 1);
+        const vp = p.getViewport({ scale: 1 });
+        if (
+          Math.abs(vp.width - sourcePages[j].width) > 0.5 ||
+          Math.abs(vp.height - sourcePages[j].height) > 0.5
+        ) {
+          sourcePages[j].width = Math.max(1, vp.width);
+          sourcePages[j].height = Math.max(1, vp.height);
+          changed = true;
         }
-        sourcePages[j].probed = true;
+        p.cleanup();
+      } catch {
+        // Keep fallback dims
       }
+      sourcePages[j].probed = true;
+    }
+    return changed;
+  }
+
+  // For large streamed cloud PDFs, only probe pages 1..20 up front to avoid hundreds of range requests
+  const initialProbeLimit = isStreamUrl && numPages > 40 ? 20 : numPages;
+  const probePromise = (async () => {
+    const batchSize = isStreamUrl ? 8 : 15;
+    for (let i = 1; i < initialProbeLimit; i += batchSize) {
+      if (abortCtrl.signal.aborted) return;
+      const changed = await probePageRange(i, Math.min(initialProbeLimit, i + batchSize));
       if (changed && onDimensionsUpdated && !abortCtrl.signal.aborted) {
         onDimensionsUpdated(sourcePages);
       }
@@ -106,6 +154,18 @@ export async function createPdfAdapter(file, { onDimensionsUpdated } = {}) {
 
   async function renderVirtualPageToCanvas(vPage, canvas, targetCssWidth, targetCssHeight, dprCap = 1.75) {
     if (abortCtrl.signal.aborted) return;
+
+    // Lazily probe nearby pages for streamed large PDFs
+    if (isStreamUrl && numPages > 40) {
+      const lookAheadStart = vPage.sourceIndex;
+      if (!sourcePages[lookAheadStart]?.probed) {
+        probePageRange(lookAheadStart, lookAheadStart + 6).then((changed) => {
+          if (changed && onDimensionsUpdated && !abortCtrl.signal.aborted) {
+            onDimensionsUpdated(sourcePages);
+          }
+        });
+      }
+    }
 
     // Cancel any previous in-flight render on this canvas
     if (canvas._renderTask) {
@@ -167,7 +227,7 @@ export async function createPdfAdapter(file, { onDimensionsUpdated } = {}) {
   return {
     type: 'fixed',
     kind: 'pdf',
-    title: file.name,
+    title,
     sourcePages,
     toc,
     renderVirtualPageToCanvas,

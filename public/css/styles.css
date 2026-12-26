@@ -831,6 +831,49 @@ body.in-library .hud {
   gap: 10px;
 }
 
+.cloud-box {
+  background: rgba(148, 163, 184, 0.06);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+}
+
+.cloud-form {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.cloud-input {
+  flex: 1 1 240px;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 13px;
+  user-select: text;
+}
+
+.cloud-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.btn-cloud {
+  flex: 0 0 auto;
+  justify-content: center;
+}
+
+.cloud-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
 .section-heading {
   margin: 0;
   font-size: 12px;

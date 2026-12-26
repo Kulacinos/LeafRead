@@ -1,4 +1,4 @@
-const CACHE_NAME = 'leafread-shell-v3';
+const CACHE_NAME = 'leafread-shell-v4';
 
 // Strictly core shell + offline parsers (excludes ./samples/* to keep install tiny)
 const PRECACHE_URLS = [
@@ -11,6 +11,7 @@ const PRECACHE_URLS = [
   './icons/icon-512.png',
   './js/app.js',
   './js/state.js',
+  './js/cloud-loader.js',
   './js/renderers/fixed-renderer.js',
   './js/renderers/reflow-renderer.js',
   './js/parsers/zip-reader.js',
@@ -46,9 +47,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  // Don't bloat cache with demo samples
-  if (url.pathname.includes('/samples/')) {
-    event.respondWith(fetch(req));
+  // Never cache demo samples or zero-storage cloud/intent streams
+  if (url.pathname.includes('/samples/') || url.pathname.includes('/__leafread_')) {
     return;
   }
 
