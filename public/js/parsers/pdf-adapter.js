@@ -152,7 +152,7 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
     }
   })();
 
-  async function renderVirtualPageToCanvas(vPage, canvas, targetCssWidth, targetCssHeight, dprCap = 1.75) {
+  async function renderVirtualPageToCanvas(vPage, canvas, targetCssWidth, targetCssHeight, dprCap = 2.5) {
     if (abortCtrl.signal.aborted) return;
 
     // Lazily probe nearby pages for streamed large PDFs
@@ -189,7 +189,7 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
     const vp = page.getViewport({ scale });
     const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, dprCap));
 
-    const cssW = Math.max(1, Math.round(vp.width * vPage.cropW));
+    const cssW = Math.max(1, Math.round(targetCssWidth));
     const cssH = Math.max(1, Math.round(vp.height));
     const pxW = Math.max(1, Math.round(cssW * dpr));
     const pxH = Math.max(1, Math.round(cssH * dpr));
@@ -200,6 +200,8 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
     canvas.style.height = `${cssH}px`;
 
     const ctx = canvas.getContext('2d', { alpha: false });
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, pxW, pxH);
 

@@ -110,98 +110,50 @@
     </button>
   </footer>
 
-  <!-- Library / Welcome Screen Overlay -->
+  <!-- Library / Main Menu Overlay -->
   <section id="libraryOverlay" class="library-overlay" aria-label="LeafRead Library">
     <div class="library-card">
       <div class="brand-row">
-        <img src="./icons/icon.svg" alt="" class="brand-icon" width="44" height="44">
-        <div>
-          <h1 class="brand-title">LeafRead</h1>
-          <p class="brand-sub">Ultra-light offline reader for PDF, Word, EPUB, comics, Markdown, and images.</p>
-        </div>
-        <span id="offlineBadge" class="status-badge" hidden>Offline Ready</span>
+        <img src="./icons/icon.svg" alt="" class="brand-icon" width="32" height="32">
+        <h1 class="brand-title">LeafRead</h1>
+        <span id="offlineBadge" class="status-badge" hidden>Offline</span>
+        <button id="resumeBtn" class="btn-secondary btn-sm" hidden>Resume</button>
       </div>
 
       <div id="dropZone" class="drop-zone">
+        <button id="openFileBtn" class="btn-primary btn-full">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+            <path d="M14 2v6h6M12 18v-6M9 15h6"></path>
+          </svg>
+          Open File
+        </button>
         <div class="drop-actions">
-          <button id="openFileBtn" class="btn-primary">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
-              <path d="M14 2v6h6M12 18v-6M9 15h6"></path>
-            </svg>
-            Open Book or Document
-          </button>
           <button id="openFolderBtn" class="btn-secondary">
-            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
             </svg>
-            Open Image Folder
+            Images / Folder
           </button>
-          <button id="installBtn" class="btn-secondary btn-install" hidden>
-            Install Offline App
-          </button>
-        </div>
-        <p class="drop-hint">Or drag and drop files / image folders anywhere here. 100% local in your browser - nothing is uploaded.</p>
-        <div class="format-chips">
-          <span>.pdf</span>
-          <span>.docx</span>
-          <span>.epub</span>
-          <span>.cbz</span>
-          <span>.md / .txt</span>
-          <span>Images</span>
+          <button id="installBtn" class="btn-secondary btn-install" hidden>Install App</button>
         </div>
       </div>
 
-      <div class="library-section cloud-box">
-        <h2 class="section-heading">Stream from Google Drive or URL (Zero Local Storage)</h2>
-        <form id="cloudForm" class="cloud-form">
-          <input
-            id="cloudUrlInput"
-            class="cloud-input"
-            type="text"
-            inputmode="url"
-            placeholder="Paste open Google Drive link, Google Doc, Dropbox, or PDF/DOCX/EPUB URL..."
-            autocomplete="off"
-          >
-          <button id="openCloudBtn" type="submit" class="btn-primary btn-cloud">Stream</button>
-        </form>
-        <p class="cloud-note">Streams directly in temporary memory without saving to your device. Set Google Drive files to "Anyone with the link" (or on Android tap Open with -&gt; LeafRead inside Google Drive).</p>
-      </div>
-
-      <div class="library-section">
-        <h2 class="section-heading">Quick Demo Samples</h2>
-        <div class="sample-grid">
-          <button class="sample-btn" data-sample="./samples/sample-book.pdf" data-name="sample-book.pdf">
-            <span class="sample-tag">PDF</span>
-            <span class="sample-label">PDF Book + Landscape Spread</span>
-          </button>
-          <button class="sample-btn" data-sample="./samples/sample-doc.docx" data-name="sample-doc.docx">
-            <span class="sample-tag">DOCX</span>
-            <span class="sample-label">Word .docx + Wide Image</span>
-          </button>
-          <button class="sample-btn" data-sample="./samples/sample-ebook.epub" data-name="sample-ebook.epub">
-            <span class="sample-tag">EPUB</span>
-            <span class="sample-label">EPUB E-Book</span>
-          </button>
-          <button class="sample-btn" data-sample="./samples/sample-comic.cbz" data-name="sample-comic.cbz">
-            <span class="sample-tag">CBZ</span>
-            <span class="sample-label">Comic .cbz</span>
-          </button>
-          <button class="sample-btn" data-sample="./samples/sample-notes.md" data-name="sample-notes.md">
-            <span class="sample-tag">MD</span>
-            <span class="sample-label">Markdown Notes</span>
-          </button>
-        </div>
-      </div>
+      <form id="cloudForm" class="cloud-form">
+        <input
+          id="cloudUrlInput"
+          class="cloud-input"
+          type="text"
+          inputmode="url"
+          placeholder="Google Drive link or document URL..."
+          autocomplete="off"
+        >
+        <button id="openCloudBtn" type="submit" class="btn-secondary btn-cloud">Open</button>
+      </form>
 
       <div id="recentSection" class="library-section" hidden>
-        <h2 class="section-heading">Recent Reading</h2>
+        <h2 class="section-heading">Recent</h2>
         <ul id="recentList" class="recent-list"></ul>
-      </div>
-
-      <div class="library-section tip-row">
-        <button id="resumeBtn" class="btn-secondary btn-sm" hidden>Back to Current Book</button>
-        <span class="tip-text">Tip: Tap left/right edges to turn pages, center to toggle menu. Landscape spreads split in half automatically.</span>
       </div>
     </div>
   </section>
@@ -337,9 +289,9 @@
       <div class="setting-group">
         <label class="setting-label">Memory / Render Quality (DPR Cap)</label>
         <div class="seg-grid seg-3">
-          <button class="seg-btn seg-xs" data-set="dprCap" data-val="1.25">Slim 1.25x</button>
-          <button class="seg-btn seg-xs" data-set="dprCap" data-val="1.75">Bal 1.75x</button>
+          <button class="seg-btn seg-xs" data-set="dprCap" data-val="1.5">Slim 1.5x</button>
           <button class="seg-btn seg-xs" data-set="dprCap" data-val="2.5">Crisp 2.5x</button>
+          <button class="seg-btn seg-xs" data-set="dprCap" data-val="3">Native 3x</button>
         </div>
       </div>
     </div>

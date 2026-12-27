@@ -4,7 +4,8 @@
   "description": "Ultra-lightweight offline cross-platform book and document reader PWA and Android app",
   "type": "module",
   "scripts": {
-    "setup": "node scripts/setup-vendor.mjs && node scripts/generate-samples.mjs",
+    "setup": "node scripts/setup-vendor.mjs",
+    "samples": "node scripts/generate-samples.mjs",
     "cap:sync": "npm run setup && npx cap sync android",
     "android:icons": "node scripts/generate-android-icons.mjs",
     "start": "node server.mjs"

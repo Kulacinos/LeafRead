@@ -5,6 +5,7 @@ const HANDLE_STORE = 'handles';
 const MAX_RECENT = 20;
 
 export const DEFAULT_SETTINGS = {
+  settingsVersion: 2,
   mode: 'single',          // 'single' | 'double' | 'webtoon' | 'fit-width'
   splitMode: 'half',       // 'half' | 'auto-multi' | 'off'
   splitThreshold: 1.2,     // 1.15 | 1.2 | 1.35 | 1.5
@@ -17,7 +18,7 @@ export const DEFAULT_SETTINGS = {
   fontFamily: 'serif',     // 'serif' | 'sans' | 'mono'
   fontSize: 18,            // 14..28
   lineHeight: 1.65,        // 1.4..2.0
-  dprCap: 1.75,            // 1.25 | 1.75 | 2.5
+  dprCap: 2.5,             // 1.5 | 2.5 | 3
 };
 
 export function loadSettings() {
@@ -25,7 +26,15 @@ export function loadSettings() {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw);
-    return { ...DEFAULT_SETTINGS, ...parsed };
+    const merged = { ...DEFAULT_SETTINGS, ...parsed };
+    if (!parsed.settingsVersion || parsed.settingsVersion < 2) {
+      if (parsed.dprCap === 1.75) {
+        merged.dprCap = 2.5;
+      }
+      merged.settingsVersion = 2;
+      saveSettings(merged);
+    }
+    return merged;
   } catch {
     return { ...DEFAULT_SETTINGS };
   }

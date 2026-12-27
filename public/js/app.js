@@ -528,20 +528,6 @@ async function handleAndroidIntentIfPresent() {
   }
 }
 
-async function openSample(url, filename) {
-  setLoading(true, `Loading ${filename}...`);
-  try {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`Could not load sample (${res.status}).`);
-    const blob = await res.blob();
-    const file = new File([blob], filename, { type: res.headers.get('content-type') || '' });
-    await openFiles([file]);
-  } catch (err) {
-    setLoading(false);
-    showToast(err?.message || 'Failed to load sample.', 4000);
-  }
-}
-
 // --- Picker & Drag-and-Drop (supports folders!) ---
 async function triggerOpenFilePicker() {
   if (typeof window.showOpenFilePicker === 'function') {
@@ -898,10 +884,6 @@ function init() {
     if (folderInput.files?.length) void openFiles(folderInput.files);
   });
 
-  document.querySelectorAll('.sample-btn[data-sample]').forEach((btn) => {
-    btn.addEventListener('click', () => void openSample(btn.dataset.sample, btn.dataset.name));
-  });
-
   const cloudForm = $('cloudForm');
   if (cloudForm) {
     cloudForm.addEventListener('submit', (e) => {
@@ -1014,7 +996,7 @@ function init() {
     if (openFolderBtn) {
       for (const node of openFolderBtn.childNodes) {
         if (node.nodeType === Node.TEXT_NODE && node.textContent.trim()) {
-          node.textContent = ' Open Multiple Images';
+          node.textContent = ' Multiple Images';
           break;
         }
       }
@@ -1064,7 +1046,7 @@ function init() {
 
   // Skip Service Worker inside native Capacitor APK (assets are already bundled locally)
   if (isNativeApp) {
-    offlineBadge.textContent = 'Offline App';
+    offlineBadge.textContent = 'Offline';
     offlineBadge.hidden = false;
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker

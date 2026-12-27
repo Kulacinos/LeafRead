@@ -1,6 +1,6 @@
 # LeafRead
 
-Lightweight, offline-capable book, comic, and document reader for Android, mobile browsers (PWA), and desktop. Built with plain HTML, CSS, and vanilla ES modules (`185.5 KB` uncompressed across the shell, styles, service worker, and all reader modules), zero UI frameworks, and on-demand format parsers that only load when you open a matching file.
+Lightweight, offline-capable book, comic, and document reader for Android, mobile browsers (PWA), and desktop. Built with plain HTML, CSS, and vanilla ES modules (`182.9 KB` uncompressed across the shell, styles, service worker, and all reader modules), zero UI frameworks, and on-demand format parsers that only load when you open a matching file.
 
 ## Install & Run
 
@@ -49,7 +49,7 @@ Open `http://localhost:8080` on desktop, or open the printed LAN URL (`http://<L
   - **Off**: Displays the full unsplit spread.
   - Configurable threshold (`1.15x`, `1.20x`, `1.35x`, `1.50x`), center spine overlap (`0%`, `2%`, `4%`), and reading direction (`LTR` Book vs `RTL` Manga - reverses both split half order and left/right tap zones).
   - Embedded wide images inside `.docx`, `.epub`, and Markdown documents also split into portrait cards in paginated book modes.
-- **Display & Navigation**: `Paper`, `Sepia`, `Night`, and `AMOLED` themes; CSS `Warm Sepia` and `Night Invert` page filters; reflowable font family (`Serif`, `Sans`, `Mono`), size, and line spacing; DPR render cap (`1.25x`, `1.75x`, `2.5x`); pinch/double-tap/`Ctrl`+wheel zoom and drag pan; TOC drawer; page scrubber with jump-to-page input; `localStorage` reading progress; and Chromium IndexedDB `FileSystemFileHandle` reopen support.
+- **Display & Navigation**: `Paper`, `Sepia`, `Night`, and `AMOLED` themes; CSS `Warm Sepia` and `Night Invert` page filters; reflowable font family (`Serif`, `Sans`, `Mono`), size, and line spacing; DPR render cap (`1.5x`, `2.5x` default, `3x`); pinch/double-tap/`Ctrl`+wheel zoom and drag pan; TOC drawer; page scrubber with jump-to-page input; `localStorage` reading progress; and Chromium IndexedDB `FileSystemFileHandle` reopen support.
 
 ## Google Drive & Cloud Streaming (Zero Local Storage)
 
@@ -113,7 +113,8 @@ LeafRead can stream documents directly from the cloud without downloading or cac
 
 | Command | Purpose |
 | --- | --- |
-| `npm run setup` | Copies vendored `.js` bundles from `node_modules` into `public/vendor/`, generates PWA icons, and generates demo files in `public/samples/`. |
+| `npm run setup` | Copies vendored `.js` bundles from `node_modules` into `public/vendor/` and generates PWA icons. |
+| `npm run samples` | Generates optional local demo files in `public/samples/` for testing (not bundled into the APK). |
 | `npm start` | Starts `server.mjs` on port `8080` (`PORT` env var supported). |
 | `npm run cap:sync` | Runs `npm run setup` and syncs `public/` into the Capacitor Android project. |
 | `npm run android:icons` | Regenerates Android launcher and adaptive foreground icons in `android/app/src/main/res/`. |

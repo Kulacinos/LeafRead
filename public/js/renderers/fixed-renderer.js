@@ -188,14 +188,20 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
     currentVirtualIndex = step[0].vIndex;
 
     const stageRect = stage.getBoundingClientRect();
-    const padX = currentSettings.mode === 'fit-width' ? 16 : 20;
-    const padY = 18;
-    const availW = Math.max(120, stageRect.width - padX * 2);
-    const availH = Math.max(160, stageRect.height - padY * 2);
+    const isMobile = stageRect.width <= 768;
+    const padX = isMobile ? 0 : 12;
+    const padY = isMobile ? 0 : 12;
+    const availW = Math.max(120, Math.floor(stageRect.width) - padX * 2);
+    const availH = Math.max(160, Math.floor(stageRect.height) - padY * 2);
 
     const scroller = document.createElement('div');
-    scroller.className =
-      currentSettings.mode === 'fit-width' ? 'fixed-fit-width-scroll' : 'fixed-paginated-wrap';
+    if (currentSettings.mode === 'fit-width') {
+      scroller.className = 'fixed-fit-width-scroll';
+    } else if (currentSettings.mode === 'single' && isMobile) {
+      scroller.className = 'fixed-mobile-width-scroll';
+    } else {
+      scroller.className = 'fixed-paginated-wrap';
+    }
     activeWrapper = scroller;
 
     const zoomTarget = document.createElement('div');
@@ -203,14 +209,21 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
 
     if (currentSettings.mode === 'single') {
       const vp = step[0];
-      const fit = fitBox(vp.width, vp.height, availW, availH);
       const slot = document.createElement('div');
       slot.className = 'page-slot page-filter-target';
       zoomTarget.appendChild(slot);
       scroller.appendChild(zoomTarget);
       stage.appendChild(scroller);
       applyZoomTransform();
-      await mountVirtualPageIntoSlot(slot, vp, fit.width, fit.height, gen);
+      if (isMobile) {
+        const cssW = Math.max(120, Math.floor(stageRect.width));
+        const cssH = Math.max(1, Math.round((cssW * vp.height) / Math.max(1, vp.width)));
+        scroller.scrollTop = 0;
+        await mountVirtualPageIntoSlot(slot, vp, cssW, cssH, gen);
+      } else {
+        const fit = fitBox(vp.width, vp.height, availW, availH);
+        await mountVirtualPageIntoSlot(slot, vp, fit.width, fit.height, gen);
+      }
     } else if (currentSettings.mode === 'double') {
       const spread = document.createElement('div');
       spread.className = 'spread-row';
@@ -230,7 +243,7 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
         applyZoomTransform();
         await mountVirtualPageIntoSlot(slot, vp, fit.width, fit.height, gen);
       } else {
-        const spineGap = 8;
+        const spineGap = isMobile ? 2 : 6;
         const halfAvailW = Math.max(80, (availW - spineGap) / 2);
         const fits = step.map((vp) => fitBox(vp.width, vp.height, halfAvailW, availH));
         // Normalize heights gently if pages are similar
@@ -252,9 +265,10 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
       }
     } else if (currentSettings.mode === 'fit-width') {
       const vp = step[0];
-      const maxFitW = Math.min(availW, 980);
-      const cssW = Math.max(120, Math.floor(maxFitW));
-      const cssH = Math.max(120, Math.floor((cssW * vp.height) / Math.max(1, vp.width)));
+      const cssW = isMobile
+        ? Math.max(120, Math.floor(stageRect.width))
+        : Math.max(120, Math.min(availW, 980));
+      const cssH = Math.max(120, Math.round((cssW * vp.height) / Math.max(1, vp.width)));
       const slot = document.createElement('div');
       slot.className = 'page-slot page-filter-target';
       zoomTarget.appendChild(slot);

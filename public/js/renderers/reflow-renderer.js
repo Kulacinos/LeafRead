@@ -151,16 +151,16 @@ export function createReflowRenderer({ stage, adapter, settings, onStateChange }
 
     if (!colsEl) return;
     const stageRect = stage.getBoundingClientRect();
-    const isNarrow = stageRect.width <= 640;
-    const framePadX = isNarrow ? 28 : 56;
-    const framePadY = isNarrow ? 32 : 48;
-    const outerMarginX = isNarrow ? 20 : 40;
-    const outerMarginY = isNarrow ? 24 : 36;
+    const isMobile = stageRect.width <= 768;
+    const framePadX = isMobile ? 28 : 56;
+    const framePadY = isMobile ? 28 : 48;
+    const outerMarginX = isMobile ? 0 : 40;
+    const outerMarginY = isMobile ? 0 : 36;
     const innerH = Math.max(180, Math.floor(stageRect.height - framePadY - outerMarginY));
 
     if (currentSettings.mode === 'double') {
       const availW = Math.min(1360, Math.max(280, Math.floor(stageRect.width - framePadX - outerMarginX)));
-      const gap = 56;
+      const gap = isMobile ? 24 : 56;
       const colW = Math.max(110, Math.floor((availW - gap) / 2));
       const frameW = 2 * colW + gap;
       colStride = 2 * (colW + gap);
@@ -178,8 +178,10 @@ export function createReflowRenderer({ stage, adapter, settings, onStateChange }
       if (spine) spine.style.display = 'block';
     } else {
       const maxW = currentSettings.mode === 'fit-width' ? 980 : 820;
-      const frameW = Math.min(maxW, Math.max(200, Math.floor(stageRect.width - framePadX - outerMarginX)));
-      const gap = 48;
+      const frameW = isMobile
+        ? Math.max(200, Math.floor(stageRect.width - framePadX))
+        : Math.min(maxW, Math.max(200, Math.floor(stageRect.width - framePadX - outerMarginX)));
+      const gap = isMobile ? 28 : 48;
       colStride = frameW + gap;
 
       colsEl.style.width = `${frameW}px`;
