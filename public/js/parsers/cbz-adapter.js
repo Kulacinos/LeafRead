@@ -17,7 +17,7 @@ export async function createCbzAdapter(file, { onDimensionsUpdated } = {}) {
   }
 
   const abortCtrl = new AbortController();
-  const urlCache = createLruUrlCache(8);
+  const urlCache = createLruUrlCache(5);
 
   async function extractEntryBlob(entry) {
     return zip.extractBlob(entry, guessMimeType(entry.name));
@@ -37,14 +37,16 @@ export async function createCbzAdapter(file, { onDimensionsUpdated } = {}) {
     name: entry.name,
   }));
 
-  const probePromise = (async () => {
-    const batchSize = 8;
-    for (let i = 1; i < imageEntries.length; i += batchSize) {
-      if (abortCtrl.signal.aborted) return;
-      const sliceEnd = Math.min(imageEntries.length, i + batchSize);
+  let probing = false;
+  async function probeWindow(startIdx, endIdx) {
+    if (probing || abortCtrl.signal.aborted) return;
+    probing = true;
+    try {
+      const clampedEnd = Math.min(imageEntries.length, endIdx);
       let changed = false;
-      for (let j = i; j < sliceEnd; j++) {
+      for (let j = Math.max(0, startIdx); j < clampedEnd; j++) {
         if (abortCtrl.signal.aborted) return;
+        if (sourcePages[j].probed) continue;
         try {
           const blob = await extractEntryBlob(imageEntries[j]);
           const d = await probeImageDimensions(blob);
@@ -61,9 +63,21 @@ export async function createCbzAdapter(file, { onDimensionsUpdated } = {}) {
       if (changed && onDimensionsUpdated && !abortCtrl.signal.aborted) {
         onDimensionsUpdated(sourcePages);
       }
-      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      probing = false;
     }
-  })();
+  }
+
+  function ensureProbed(sourceIndex) {
+    const start = Math.max(0, sourceIndex);
+    const end = Math.min(imageEntries.length, start + 3);
+    for (let j = start; j < end; j++) {
+      if (!sourcePages[j].probed) {
+        void probeWindow(start, end);
+        return;
+      }
+    }
+  }
 
   return {
     type: 'fixed',
@@ -71,12 +85,24 @@ export async function createCbzAdapter(file, { onDimensionsUpdated } = {}) {
     title: file.name,
     sourcePages,
     toc: [],
+    ensureProbed,
     async getPageImageUrl(sourceIndex) {
       const cached = urlCache.get(sourceIndex);
       if (cached) return cached;
       const entry = imageEntries[sourceIndex];
       if (!entry) throw new Error(`Comic page ${sourceIndex + 1} out of range`);
       const blob = await extractEntryBlob(entry);
+      if (!sourcePages[sourceIndex].probed) {
+        try {
+          const d = await probeImageDimensions(blob);
+          if (d.width !== sourcePages[sourceIndex].width || d.height !== sourcePages[sourceIndex].height) {
+            sourcePages[sourceIndex].width = d.width;
+            sourcePages[sourceIndex].height = d.height;
+            onDimensionsUpdated?.(sourcePages);
+          }
+        } catch {}
+        sourcePages[sourceIndex].probed = true;
+      }
       const url = URL.createObjectURL(blob);
       urlCache.set(sourceIndex, url);
       return url;
@@ -84,7 +110,6 @@ export async function createCbzAdapter(file, { onDimensionsUpdated } = {}) {
     destroy() {
       abortCtrl.abort();
       urlCache.clear();
-      void probePromise;
     },
   };
 }

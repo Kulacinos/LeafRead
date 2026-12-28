@@ -208,25 +208,27 @@ export async function createImageBookAdapter(files, { onDimensionsUpdated } = {}
   }
 
   const abortCtrl = new AbortController();
-  const urlCache = createLruUrlCache(8);
+  const urlCache = createLruUrlCache(5);
 
   const firstDims = await probeImageDimensions(imageFiles[0]);
   const sourcePages = imageFiles.map((file, index) => ({
     index,
-    width: index === 0 ? firstDims.width : firstDims.width,
-    height: index === 0 ? firstDims.height : firstDims.height,
+    width: firstDims.width,
+    height: firstDims.height,
     probed: index === 0,
     name: file.name,
   }));
 
-  const probePromise = (async () => {
-    const batchSize = 10;
-    for (let i = 1; i < imageFiles.length; i += batchSize) {
-      if (abortCtrl.signal.aborted) return;
-      const sliceEnd = Math.min(imageFiles.length, i + batchSize);
+  let probing = false;
+  async function probeWindow(startIdx, endIdx) {
+    if (probing || abortCtrl.signal.aborted) return;
+    probing = true;
+    try {
+      const clampedEnd = Math.min(imageFiles.length, endIdx);
       let changed = false;
-      for (let j = i; j < sliceEnd; j++) {
+      for (let j = Math.max(0, startIdx); j < clampedEnd; j++) {
         if (abortCtrl.signal.aborted) return;
+        if (sourcePages[j].probed) continue;
         const d = await probeImageDimensions(imageFiles[j]);
         if (d.width !== sourcePages[j].width || d.height !== sourcePages[j].height) {
           sourcePages[j].width = d.width;
@@ -238,9 +240,21 @@ export async function createImageBookAdapter(files, { onDimensionsUpdated } = {}
       if (changed && onDimensionsUpdated && !abortCtrl.signal.aborted) {
         onDimensionsUpdated(sourcePages);
       }
-      await new Promise((r) => setTimeout(r, 0));
+    } finally {
+      probing = false;
     }
-  })();
+  }
+
+  function ensureProbed(sourceIndex) {
+    const start = Math.max(0, sourceIndex);
+    const end = Math.min(imageFiles.length, start + 3);
+    for (let j = start; j < end; j++) {
+      if (!sourcePages[j].probed) {
+        void probeWindow(start, end);
+        return;
+      }
+    }
+  }
 
   const title = imageFiles.length === 1
     ? imageFiles[0].name
@@ -252,11 +266,21 @@ export async function createImageBookAdapter(files, { onDimensionsUpdated } = {}
     title,
     sourcePages,
     toc: [],
+    ensureProbed,
     async getPageImageUrl(sourceIndex) {
       const cached = urlCache.get(sourceIndex);
       if (cached) return cached;
       const file = imageFiles[sourceIndex];
       if (!file) throw new Error(`Image page ${sourceIndex + 1} out of range`);
+      if (!sourcePages[sourceIndex].probed) {
+        const d = await probeImageDimensions(file);
+        if (d.width !== sourcePages[sourceIndex].width || d.height !== sourcePages[sourceIndex].height) {
+          sourcePages[sourceIndex].width = d.width;
+          sourcePages[sourceIndex].height = d.height;
+          onDimensionsUpdated?.(sourcePages);
+        }
+        sourcePages[sourceIndex].probed = true;
+      }
       const url = URL.createObjectURL(file);
       urlCache.set(sourceIndex, url);
       return url;
@@ -264,7 +288,6 @@ export async function createImageBookAdapter(files, { onDimensionsUpdated } = {}
     destroy() {
       abortCtrl.abort();
       urlCache.clear();
-      void probePromise;
     },
   };
 }

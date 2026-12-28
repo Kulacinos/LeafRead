@@ -138,36 +138,42 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
     return changed;
   }
 
-  // For large streamed cloud PDFs, only probe pages 1..20 up front to avoid hundreds of range requests
-  const initialProbeLimit = isStreamUrl && numPages > 40 ? 20 : numPages;
+  // Probe only the first small window on open to avoid CPU/battery spikes on large PDFs
+  const initialProbeLimit = Math.min(numPages, 8);
   const probePromise = (async () => {
-    const batchSize = isStreamUrl ? 8 : 15;
-    for (let i = 1; i < initialProbeLimit; i += batchSize) {
-      if (abortCtrl.signal.aborted) return;
-      const changed = await probePageRange(i, Math.min(initialProbeLimit, i + batchSize));
-      if (changed && onDimensionsUpdated && !abortCtrl.signal.aborted) {
-        onDimensionsUpdated(sourcePages);
-      }
-      await new Promise((r) => setTimeout(r, 0));
+    if (initialProbeLimit <= 1 || abortCtrl.signal.aborted) return;
+    const changed = await probePageRange(1, initialProbeLimit);
+    if (changed && onDimensionsUpdated && !abortCtrl.signal.aborted) {
+      onDimensionsUpdated(sourcePages);
     }
   })();
 
-  async function renderVirtualPageToCanvas(vPage, canvas, targetCssWidth, targetCssHeight, dprCap = 2.5) {
+  function ensureProbed(sourceIndex) {
     if (abortCtrl.signal.aborted) return;
-
-    // Lazily probe nearby pages for streamed large PDFs
-    if (isStreamUrl && numPages > 40) {
-      const lookAheadStart = vPage.sourceIndex;
-      if (!sourcePages[lookAheadStart]?.probed) {
-        probePageRange(lookAheadStart, lookAheadStart + 6).then((changed) => {
-          if (changed && onDimensionsUpdated && !abortCtrl.signal.aborted) {
-            onDimensionsUpdated(sourcePages);
-          }
-        });
+    const start = Math.max(0, sourceIndex);
+    const end = Math.min(numPages, start + 5);
+    let needsWork = false;
+    for (let j = start; j < end; j++) {
+      if (!sourcePages[j].probed) {
+        needsWork = true;
+        break;
       }
     }
+    if (!needsWork) return;
+    probePageRange(start, end).then((changed) => {
+      if (changed && onDimensionsUpdated && !abortCtrl.signal.aborted) {
+        onDimensionsUpdated(sourcePages);
+      }
+    });
+  }
 
-    // Cancel any previous in-flight render on this canvas
+  // Lightweight 1-at-a-time render queue so Webtoon doesn't run many PDF rasterizers in parallel
+  let renderChain = Promise.resolve();
+
+  function renderVirtualPageToCanvas(vPage, canvas, targetCssWidth, targetCssHeight, dprCap = 2) {
+    if (abortCtrl.signal.aborted) return Promise.resolve();
+
+    // Cancel any previous in-flight render on this canvas immediately
     if (canvas._renderTask) {
       try {
         canvas._renderTask.cancel();
@@ -177,53 +183,71 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
       canvas._renderTask = null;
     }
 
-    const page = await doc.getPage(vPage.sourceIndex + 1);
-    if (abortCtrl.signal.aborted) return;
+    const jobToken = (canvas._leafJobToken || 0) + 1;
+    canvas._leafJobToken = jobToken;
 
-    const baseVp = page.getViewport({ scale: 1 });
-    const sliceW = baseVp.width * vPage.cropW;
-    const scaleX = targetCssWidth / Math.max(1, sliceW);
-    const scaleY = targetCssHeight / Math.max(1, baseVp.height);
-    const scale = Math.max(0.1, Math.min(scaleX, scaleY));
-
-    const vp = page.getViewport({ scale });
-    const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, dprCap));
-
-    const cssW = Math.max(1, Math.round(targetCssWidth));
-    const cssH = Math.max(1, Math.round(vp.height));
-    const pxW = Math.max(1, Math.round(cssW * dpr));
-    const pxH = Math.max(1, Math.round(cssH * dpr));
-
-    canvas.width = pxW;
-    canvas.height = pxH;
-    canvas.style.width = `${cssW}px`;
-    canvas.style.height = `${cssH}px`;
-
-    const ctx = canvas.getContext('2d', { alpha: false });
-    ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'high';
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(0, 0, pxW, pxH);
-
-    const offsetX = -Math.round(vp.width * vPage.cropX * dpr);
-    const task = page.render({
-      canvasContext: ctx,
-      viewport: vp,
-      transform: [dpr, 0, 0, dpr, offsetX, 0],
-    });
-    canvas._renderTask = task;
-
-    try {
-      await task.promise;
-    } catch (err) {
-      if (err?.name !== 'RenderingCancelledException') {
-        throw err;
+    const run = async () => {
+      if (abortCtrl.signal.aborted || !canvas.isConnected || canvas._leafJobToken !== jobToken) {
+        return;
       }
-    } finally {
-      if (canvas._renderTask === task) {
-        canvas._renderTask = null;
+
+      const page = await doc.getPage(vPage.sourceIndex + 1);
+      if (abortCtrl.signal.aborted || !canvas.isConnected || canvas._leafJobToken !== jobToken) {
+        try { page.cleanup(); } catch {}
+        return;
       }
-    }
+
+      const baseVp = page.getViewport({ scale: 1 });
+      const sliceW = baseVp.width * vPage.cropW;
+      const scaleX = targetCssWidth / Math.max(1, sliceW);
+      const scaleY = targetCssHeight / Math.max(1, baseVp.height);
+      const scale = Math.max(0.1, Math.min(scaleX, scaleY));
+
+      const vp = page.getViewport({ scale });
+      const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, dprCap));
+
+      const cssW = Math.max(1, Math.round(targetCssWidth));
+      const cssH = Math.max(1, Math.round(vp.height));
+      const pxW = Math.max(1, Math.round(cssW * dpr));
+      const pxH = Math.max(1, Math.round(cssH * dpr));
+
+      canvas.width = pxW;
+      canvas.height = pxH;
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+
+      const ctx = canvas.getContext('2d', { alpha: false });
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, pxW, pxH);
+
+      const offsetX = -Math.round(vp.width * vPage.cropX * dpr);
+      const task = page.render({
+        canvasContext: ctx,
+        viewport: vp,
+        transform: [dpr, 0, 0, dpr, offsetX, 0],
+      });
+      canvas._renderTask = task;
+
+      try {
+        await task.promise;
+      } catch (err) {
+        if (err?.name !== 'RenderingCancelledException') {
+          throw err;
+        }
+      } finally {
+        if (canvas._renderTask === task) {
+          canvas._renderTask = null;
+        }
+        try {
+          page.cleanup();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+    };
+
+    renderChain = renderChain.then(run, run);
+    return renderChain;
   }
 
   return {
@@ -232,6 +256,7 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
     title,
     sourcePages,
     toc,
+    ensureProbed,
     renderVirtualPageToCanvas,
     destroy() {
       abortCtrl.abort();

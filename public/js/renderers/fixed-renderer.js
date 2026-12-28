@@ -52,6 +52,7 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
   let activeWrapper = null;
   let webtoonRenderObserver = null;
   let webtoonScrollHandler = null;
+  let webtoonScrollTimer = 0;
   let resizeObserver = null;
   let renderGen = 0;
   let destroyed = false;
@@ -62,6 +63,10 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
   }
 
   function disconnectObservers() {
+    if (webtoonScrollTimer) {
+      clearTimeout(webtoonScrollTimer);
+      webtoonScrollTimer = 0;
+    }
     if (webtoonRenderObserver) {
       webtoonRenderObserver.disconnect();
       webtoonRenderObserver = null;
@@ -113,15 +118,22 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
 
   function applyZoomTransform() {
     const target = stage.querySelector('.zoom-target');
-    if (!target) return;
     if (zoom <= 1.001) {
       panX = 0;
       panY = 0;
-      target.style.transform = '';
-      target.style.cursor = '';
+      stage.classList.remove('is-zoomed');
+      if (target) {
+        target.style.transform = '';
+        target.style.willChange = '';
+        target.style.cursor = '';
+      }
     } else {
-      target.style.transform = `translate3d(${Math.round(panX)}px, ${Math.round(panY)}px, 0) scale(${zoom})`;
-      target.style.cursor = 'grab';
+      stage.classList.add('is-zoomed');
+      if (target) {
+        target.style.willChange = 'transform';
+        target.style.transform = `translate3d(${Math.round(panX)}px, ${Math.round(panY)}px, 0) scale(${zoom})`;
+        target.style.cursor = 'grab';
+      }
     }
   }
 
@@ -153,6 +165,7 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
     slot.style.width = `${cssW}px`;
     slot.style.height = `${cssH}px`;
     slot.dataset.vindex = String(vPage.vIndex);
+    adapter.ensureProbed?.(vPage.sourceIndex);
 
     if (adapter.kind === 'pdf') {
       const canvas = document.createElement('canvas');
@@ -292,6 +305,7 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
     const rect = el.getBoundingClientRect();
     const cssW = Math.max(120, Math.round(rect.width || Math.min(stage.clientWidth, 860)));
     const cssH = Math.max(80, Math.round((cssW * vp.height) / Math.max(1, vp.width)));
+    adapter.ensureProbed?.(vp.sourceIndex);
 
     if (adapter.kind === 'pdf') {
       const canvas = document.createElement('canvas');
@@ -368,31 +382,31 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
       },
       {
         root: scroller,
-        rootMargin: '125% 0px 125% 0px',
+        rootMargin: '35% 0px 55% 0px',
         threshold: 0,
       },
     );
 
     items.forEach((el) => webtoonRenderObserver.observe(el));
 
-    // Track active virtual page based on viewport center
-    let scrollRaf = 0;
+    // Track active virtual page with throttled scan of ONLY mounted elements
     webtoonScrollHandler = () => {
-      if (scrollRaf) return;
-      scrollRaf = requestAnimationFrame(() => {
-        scrollRaf = 0;
+      if (webtoonScrollTimer) return;
+      webtoonScrollTimer = setTimeout(() => {
+        webtoonScrollTimer = 0;
+        const mounted = scroller.querySelectorAll('.webtoon-item[data-mounted="1"]');
+        if (!mounted.length) return;
         const viewRect = scroller.getBoundingClientRect();
         const midY = viewRect.top + viewRect.height * 0.4;
         let bestIdx = currentVirtualIndex;
         let bestDist = Infinity;
-        for (const el of items) {
+        for (const el of mounted) {
           const r = el.getBoundingClientRect();
-          if (r.bottom < viewRect.top - 100 || r.top > viewRect.bottom + 100) continue;
-          const dist = Math.abs((r.top + r.bottom) / 2 - midY);
           if (r.top <= midY && r.bottom >= midY) {
             bestIdx = Number(el.dataset.vindex);
             break;
           }
+          const dist = Math.abs((r.top + r.bottom) / 2 - midY);
           if (dist < bestDist) {
             bestDist = dist;
             bestIdx = Number(el.dataset.vindex);
@@ -403,7 +417,7 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
           currentStepIndex = findStepIndexForVirtual(steps, bestIdx);
           emitState();
         }
-      });
+      }, 180);
     };
     scroller.addEventListener('scroll', webtoonScrollHandler, { passive: true });
 
@@ -435,7 +449,13 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
   resizeObserver = new ResizeObserver(() => {
     const nw = Math.round(stage.clientWidth);
     const nh = Math.round(stage.clientHeight);
-    if (Math.abs(nw - lastW) < 4 && Math.abs(nh - lastH) < 4) return;
+    const isMobileWidthMode = nw <= 768 && currentSettings.mode !== 'double';
+    // Ignore Android status/address-bar height-only changes in full-width mobile modes
+    if (isMobileWidthMode) {
+      if (Math.abs(nw - lastW) < 4) return;
+    } else if (Math.abs(nw - lastW) < 4 && Math.abs(nh - lastH) < 4) {
+      return;
+    }
     lastW = nw;
     lastH = nh;
     clearTimeout(resizeTimer);
@@ -454,7 +474,7 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
       } else {
         void renderPaginatedView();
       }
-    }, 120);
+    }, 150);
   });
   resizeObserver.observe(stage);
 
@@ -556,9 +576,18 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
         (newVp.sourceWidth !== prevCurrentSourceW || newVp.sourceHeight !== prevCurrentSourceH);
 
       if (currentSettings.mode === 'webtoon') {
-        if (virtualPages.length !== prevCount || activeChanged) {
+        if (virtualPages.length !== prevCount) {
           renderWebtoonView(currentVirtualIndex);
         } else {
+          // Update placeholder aspect ratios in-place instead of tearing down Webtoon DOM
+          const scroller = activeWrapper;
+          if (scroller) {
+            const nodes = scroller.querySelectorAll('.webtoon-item');
+            nodes.forEach((el, i) => {
+              const vp = virtualPages[i];
+              if (vp) el.style.aspectRatio = `${vp.width} / ${vp.height}`;
+            });
+          }
           emitState();
         }
       } else if (activeChanged) {

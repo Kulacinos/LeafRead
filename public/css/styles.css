@@ -9,7 +9,7 @@
   --accent: #f59e0b;
   --accent-text: #0f172a;
   --border: rgba(148, 163, 184, 0.22);
-  --hud-bg: rgba(15, 23, 42, 0.88);
+  --hud-bg: rgba(15, 23, 42, 0.96);
   --page-bg: #ffffff;
   --reflow-bg: #162032;
   --reflow-text: #e2e8f0;
@@ -27,7 +27,7 @@ html[data-theme="paper"] {
   --accent: #b45309;
   --accent-text: #ffffff;
   --border: rgba(17, 24, 39, 0.14);
-  --hud-bg: rgba(255, 255, 255, 0.9);
+  --hud-bg: rgba(255, 255, 255, 0.96);
   --reflow-bg: #ffffff;
   --reflow-text: #1f2937;
   --shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
@@ -42,7 +42,7 @@ html[data-theme="sepia"] {
   --accent: #b45309;
   --accent-text: #ffffff;
   --border: rgba(59, 47, 30, 0.16);
-  --hud-bg: rgba(244, 236, 216, 0.92);
+  --hud-bg: rgba(244, 236, 216, 0.96);
   --reflow-bg: #f7f0de;
   --reflow-text: #3b2f1e;
   --shadow: 0 10px 26px rgba(59, 47, 30, 0.16);
@@ -57,7 +57,7 @@ html[data-theme="amoled"] {
   --accent: #f59e0b;
   --accent-text: #000000;
   --border: rgba(255, 255, 255, 0.14);
-  --hud-bg: rgba(0, 0, 0, 0.9);
+  --hud-bg: rgba(0, 0, 0, 0.96);
   --reflow-bg: #000000;
   --reflow-text: #d4d4d8;
   --shadow: 0 8px 24px rgba(0, 0, 0, 0.8);
@@ -109,8 +109,12 @@ button {
   height: 100dvh;
   overflow: hidden;
   background: var(--bg);
-  touch-action: pan-y pinch-zoom;
+  touch-action: pan-y;
   outline: none;
+}
+
+.viewer-stage.is-zoomed {
+  touch-action: none;
 }
 
 /* Fixed paginated modes (single / double) */
@@ -153,7 +157,6 @@ button {
 
 .zoom-target {
   transform-origin: center center;
-  will-change: transform;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -475,10 +478,8 @@ button {
   right: 0;
   z-index: 20;
   background: var(--hud-bg);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   border-color: var(--border);
-  transition: transform 0.2s ease, opacity 0.2s ease;
+  transition: transform 0.18s ease, opacity 0.18s ease, visibility 0.18s ease;
 }
 
 .hud-top {
@@ -503,17 +504,20 @@ button {
 body.hud-hidden .hud-top {
   transform: translateY(-110%);
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
 }
 
 body.hud-hidden .hud-bottom {
   transform: translateY(110%);
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
 }
 
 body.in-library .hud {
   opacity: 0;
+  visibility: hidden;
   pointer-events: none;
 }
 
@@ -1073,8 +1077,7 @@ body.in-library .hud {
   position: fixed;
   inset: 0;
   z-index: 60;
-  background: rgba(15, 23, 42, 0.72);
-  backdrop-filter: blur(4px);
+  background: rgba(15, 23, 42, 0.84);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1089,6 +1092,9 @@ body.in-library .hud {
   border-radius: 50%;
   border: 3px solid rgba(255, 255, 255, 0.25);
   border-top-color: var(--accent);
+}
+
+#loadingOverlay:not([hidden]) .spinner {
   animation: spin 0.75s linear infinite;
 }
 

@@ -139,6 +139,30 @@ function updateSetting(patch) {
   }
 }
 
+let pendingProgressPayload = null;
+let progressSaveTimer = 0;
+let lastSavedProgressSig = '';
+
+function flushProgressSave() {
+  if (progressSaveTimer) {
+    clearTimeout(progressSaveTimer);
+    progressSaveTimer = 0;
+  }
+  if (pendingProgressPayload) {
+    saveProgress(pendingProgressPayload.key, pendingProgressPayload.data);
+    pendingProgressPayload = null;
+  }
+}
+
+function scheduleProgressSave(key, data) {
+  const sig = `${key}|${data.displayPage}|${data.totalPages}|${data.sourceIndex}|${data.part}|${Math.round((data.ratio || 0) * 1000)}`;
+  if (sig === lastSavedProgressSig) return;
+  lastSavedProgressSig = sig;
+  pendingProgressPayload = { key, data };
+  if (progressSaveTimer) clearTimeout(progressSaveTimer);
+  progressSaveTimer = setTimeout(flushProgressSave, 800);
+}
+
 function updateHud(state) {
   lastRenderState = state;
   const total = Math.max(1, state.total || 1);
@@ -152,7 +176,7 @@ function updateHud(state) {
   zoomLabel.textContent = `${Math.round((state.zoom || 1) * 100)}%`;
 
   if (activeBookKey) {
-    saveProgress(activeBookKey, {
+    scheduleProgressSave(activeBookKey, {
       name: activeBookName,
       size: activeBookSize,
       format: activeFormat,
@@ -635,9 +659,11 @@ function wireStageGestures() {
   let lastTapY = 0;
   let pendingTapTimer = 0;
 
-  // Touch pinch tracking
+  // Touch pinch tracking (passive + rAF-throttled so hardware scrolling stays low-power)
   let pinchStartDist = 0;
   let pinchStartZoom = 1;
+  let pinchRaf = 0;
+  let pendingPinchZoom = 1;
 
   stage.addEventListener(
     'touchstart',
@@ -656,14 +682,19 @@ function wireStageGestures() {
     'touchmove',
     (e) => {
       if (e.touches.length === 2 && pinchStartDist > 10 && activeRenderer) {
-        e.preventDefault();
         const dx = e.touches[0].clientX - e.touches[1].clientX;
         const dy = e.touches[0].clientY - e.touches[1].clientY;
         const dist = Math.hypot(dx, dy);
-        activeRenderer.setZoom(pinchStartZoom * (dist / pinchStartDist));
+        pendingPinchZoom = pinchStartZoom * (dist / pinchStartDist);
+        if (!pinchRaf) {
+          pinchRaf = requestAnimationFrame(() => {
+            pinchRaf = 0;
+            if (activeRenderer) activeRenderer.setZoom(pendingPinchZoom);
+          });
+        }
       }
     },
-    { passive: false },
+    { passive: true },
   );
 
   stage.addEventListener('pointerdown', (e) => {
@@ -982,6 +1013,12 @@ function init() {
   wireDragAndDrop();
   wireStageGestures();
   wireKeyboard();
+
+  // Flush debounced reading progress before backgrounding or closing
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) flushProgressSave();
+  });
+  window.addEventListener('pagehide', flushProgressSave);
 
   // Android WebView / SAF picker compatibility
   if (isAndroid) {

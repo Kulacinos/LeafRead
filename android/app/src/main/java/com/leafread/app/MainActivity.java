@@ -56,6 +56,24 @@ public class MainActivity extends BridgeActivity {
         captureViewIntent(intent, true);
     }
 
+    @Override
+    public void onPause() {
+        super.onPause();
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().onPause();
+            this.bridge.getWebView().pauseTimers();
+        }
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (this.bridge != null && this.bridge.getWebView() != null) {
+            this.bridge.getWebView().onResume();
+            this.bridge.getWebView().resumeTimers();
+        }
+    }
+
     private void captureViewIntent(Intent intent, boolean notifyWebView) {
         if (intent == null || !Intent.ACTION_VIEW.equals(intent.getAction())) {
             return;
