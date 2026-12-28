@@ -406,9 +406,9 @@ async function openFiles(rawFiles, fileHandle = null, options = {}) {
     let bookSize = files[0].size || 0;
     let format = '';
 
-    const onDimensionsUpdated = () => {
+    const onDimensionsUpdated = (_sourcePages, changedIndices) => {
       if (activeRenderer && activeRenderer.onDimensionsUpdated) {
-        activeRenderer.onDimensionsUpdated();
+        activeRenderer.onDimensionsUpdated(changedIndices);
       }
     };
 
@@ -472,9 +472,9 @@ async function openFiles(rawFiles, fileHandle = null, options = {}) {
 }
 
 async function openStreamResult(result) {
-  const onDimensionsUpdated = () => {
+  const onDimensionsUpdated = (_sourcePages, changedIndices) => {
     if (activeRenderer && activeRenderer.onDimensionsUpdated) {
-      activeRenderer.onDimensionsUpdated();
+      activeRenderer.onDimensionsUpdated(changedIndices);
     }
   };
 

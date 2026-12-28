@@ -41,6 +41,7 @@ async function resolveOutline(doc, items, depth = 0, out = []) {
 export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
   const pdfjsLib = await loadPdfJs();
   const isStreamUrl = Boolean(input && typeof input === 'object' && typeof input.url === 'string');
+  const isBlobFile = Boolean(input && typeof input.slice === 'function' && typeof input.size === 'number');
   const title = isStreamUrl
     ? input.name || 'Cloud PDF'
     : input instanceof Uint8Array
@@ -48,11 +49,13 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
       : input?.name || 'Document.pdf';
 
   let doc;
+  let blobTransport = null;
+
   if (isStreamUrl) {
     try {
       const loadingTask = pdfjsLib.getDocument({
         url: input.url,
-        rangeChunkSize: 65536,
+        rangeChunkSize: 131072,
         disableAutoFetch: true,
         disableStream: false,
         useSystemFonts: true,
@@ -72,6 +75,54 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
         isEvalSupported: false,
       });
       doc = await fallbackTask.promise;
+    }
+  } else if (isBlobFile && typeof pdfjsLib.PDFDataRangeTransport === 'function' && input.size > 0) {
+    // Random-access disk streaming via Blob.slice(): opening a 1 GB PDF uses only ~10-20 MB RAM!
+    class BlobRangeTransport extends pdfjsLib.PDFDataRangeTransport {
+      constructor(blob) {
+        super(blob.size, null, false, blob.name || null);
+        this.blob = blob;
+        this.aborted = false;
+      }
+      requestDataRange(begin, end) {
+        if (this.aborted) return;
+        this.blob
+          .slice(begin, end)
+          .arrayBuffer()
+          .then((buf) => {
+            if (!this.aborted) this.onDataRange(begin, new Uint8Array(buf));
+          })
+          .catch(() => {});
+      }
+      abort() {
+        this.aborted = true;
+      }
+    }
+
+    try {
+      blobTransport = new BlobRangeTransport(input);
+      const loadingTask = pdfjsLib.getDocument({
+        range: blobTransport,
+        length: input.size,
+        rangeChunkSize: 262144,
+        disableAutoFetch: true,
+        disableStream: true,
+        useSystemFonts: true,
+        isEvalSupported: false,
+      });
+      doc = await loadingTask.promise;
+    } catch {
+      if (blobTransport) {
+        blobTransport.abort();
+        blobTransport = null;
+      }
+      const data = new Uint8Array(await input.arrayBuffer());
+      const loadingTask = pdfjsLib.getDocument({
+        data,
+        useSystemFonts: true,
+        isEvalSupported: false,
+      });
+      doc = await loadingTask.promise;
     }
   } else {
     const data = input?.data instanceof Uint8Array
@@ -112,11 +163,28 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
     toc = [];
   }
 
+  // Keep 1 last-used decoded source page alive so Split L -> Split R never re-decodes a huge image
+  let lastRenderedPage = null;
+  let lastRenderedSourceIndex = -1;
+
+  async function acquireSourcePage(sourceIndex) {
+    if (lastRenderedPage && lastRenderedSourceIndex === sourceIndex) {
+      return lastRenderedPage;
+    }
+    const page = await doc.getPage(sourceIndex + 1);
+    if (lastRenderedPage && lastRenderedSourceIndex !== sourceIndex) {
+      try { lastRenderedPage.cleanup(); } catch {}
+    }
+    lastRenderedPage = page;
+    lastRenderedSourceIndex = sourceIndex;
+    return page;
+  }
+
   async function probePageRange(startIdx, endIdx) {
-    let changed = false;
+    const changedIndices = [];
     const clampedEnd = Math.min(numPages, endIdx);
     for (let j = Math.max(0, startIdx); j < clampedEnd; j++) {
-      if (abortCtrl.signal.aborted) return false;
+      if (abortCtrl.signal.aborted) return changedIndices;
       if (sourcePages[j].probed) continue;
       try {
         const p = await doc.getPage(j + 1);
@@ -127,29 +195,25 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
         ) {
           sourcePages[j].width = Math.max(1, vp.width);
           sourcePages[j].height = Math.max(1, vp.height);
-          changed = true;
+          changedIndices.push(j);
         }
-        p.cleanup();
+        // Do not clean up the currently cached split-spread page
+        if (j !== lastRenderedSourceIndex) {
+          p.cleanup();
+        }
       } catch {
         // Keep fallback dims
       }
       sourcePages[j].probed = true;
     }
-    return changed;
+    return changedIndices;
   }
 
-  // Probe only the first small window on open to avoid CPU/battery spikes on large PDFs
-  const initialProbeLimit = Math.min(numPages, 8);
-  const probePromise = (async () => {
-    if (initialProbeLimit <= 1 || abortCtrl.signal.aborted) return;
-    const changed = await probePageRange(1, initialProbeLimit);
-    if (changed && onDimensionsUpdated && !abortCtrl.signal.aborted) {
-      onDimensionsUpdated(sourcePages);
-    }
-  })();
+  // Shared in-flight probe promise chain so concurrent callers don't duplicate disk/range reads
+  let probeChain = Promise.resolve();
 
-  function ensureProbed(sourceIndex) {
-    if (abortCtrl.signal.aborted) return;
+  function ensureProbedAsync(sourceIndex) {
+    if (abortCtrl.signal.aborted) return Promise.resolve([]);
     const start = Math.max(0, sourceIndex);
     const end = Math.min(numPages, start + 5);
     let needsWork = false;
@@ -159,12 +223,29 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
         break;
       }
     }
-    if (!needsWork) return;
-    probePageRange(start, end).then((changed) => {
-      if (changed && onDimensionsUpdated && !abortCtrl.signal.aborted) {
-        onDimensionsUpdated(sourcePages);
+    if (!needsWork) return Promise.resolve([]);
+
+    const job = probeChain.then(async () => {
+      if (abortCtrl.signal.aborted) return [];
+      const changed = await probePageRange(start, end);
+      if (changed.length && onDimensionsUpdated && !abortCtrl.signal.aborted) {
+        onDimensionsUpdated(sourcePages, changed);
       }
+      return changed;
     });
+    probeChain = job.catch(() => []);
+    return job;
+  }
+
+  function ensureProbed(sourceIndex) {
+    void ensureProbedAsync(sourceIndex);
+  }
+
+  // Probe only the first small window on open to avoid CPU/battery spikes on large PDFs
+  const initialProbeLimit = Math.min(numPages, 8);
+  const probePromise = ensureProbedAsync(1);
+  if (initialProbeLimit > 6) {
+    void ensureProbedAsync(5);
   }
 
   // Lightweight 1-at-a-time render queue so Webtoon and prerenders never run parallel PDF rasterizers
@@ -203,7 +284,7 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
     return { width: baseVp.width * scale, height: baseVp.height * scale };
   }
 
-  function renderVirtualPageToCanvas(vPage, canvas, targetCssWidth, targetCssHeight, dprCap = 2) {
+  function renderVirtualPageToCanvas(vPage, canvas, targetCssWidth, targetCssHeight, dprCap = 2, isStale = null) {
     if (abortCtrl.signal.aborted) return Promise.resolve();
 
     // Foreground visible render always takes priority over background prerender
@@ -221,17 +302,16 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
 
     const jobToken = (canvas._leafJobToken || 0) + 1;
     canvas._leafJobToken = jobToken;
+    const checkStale = () =>
+      abortCtrl.signal.aborted ||
+      canvas._leafJobToken !== jobToken ||
+      (typeof isStale === 'function' ? isStale() : !canvas.isConnected);
 
     const run = async () => {
-      if (abortCtrl.signal.aborted || !canvas.isConnected || canvas._leafJobToken !== jobToken) {
-        return;
-      }
+      if (checkStale()) return;
 
-      const page = await doc.getPage(vPage.sourceIndex + 1);
-      if (abortCtrl.signal.aborted || !canvas.isConnected || canvas._leafJobToken !== jobToken) {
-        try { page.cleanup(); } catch {}
-        return;
-      }
+      const page = await acquireSourcePage(vPage.sourceIndex);
+      if (checkStale()) return;
 
       const baseVp = page.getViewport({ scale: 1 });
       const geom = computeRenderGeometry(baseVp, vPage, targetCssWidth, targetCssHeight, dprCap);
@@ -263,11 +343,6 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
         if (canvas._renderTask === task) {
           canvas._renderTask = null;
         }
-        try {
-          page.cleanup();
-        } catch {
-          // Ignore cleanup errors
-        }
       }
     };
 
@@ -282,11 +357,8 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
     const run = async () => {
       if (abortCtrl.signal.aborted || signal?.aborted) return null;
 
-      const page = await doc.getPage(vPage.sourceIndex + 1);
-      if (abortCtrl.signal.aborted || signal?.aborted) {
-        try { page.cleanup(); } catch {}
-        return null;
-      }
+      const page = await acquireSourcePage(vPage.sourceIndex);
+      if (abortCtrl.signal.aborted || signal?.aborted) return null;
 
       const baseVp = page.getViewport({ scale: 1 });
       const geom = computeRenderGeometry(baseVp, vPage, targetCssWidth, targetCssHeight, dprCap);
@@ -330,11 +402,6 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
           scratchCanvas.width = 0;
           scratchCanvas.height = 0;
         }
-        try {
-          page.cleanup();
-        } catch {
-          // Ignore cleanup errors
-        }
       }
       return result;
     };
@@ -350,12 +417,22 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
     sourcePages,
     toc,
     ensureProbed,
+    ensureProbedAsync,
     cancelBackgroundRender,
     renderVirtualPageToCanvas,
     renderVirtualPageToBitmap,
     destroy() {
       abortCtrl.abort();
       cancelBackgroundRender();
+      if (blobTransport) {
+        blobTransport.abort();
+        blobTransport = null;
+      }
+      if (lastRenderedPage) {
+        try { lastRenderedPage.cleanup(); } catch {}
+        lastRenderedPage = null;
+        lastRenderedSourceIndex = -1;
+      }
       if (scratchCanvas) {
         scratchCanvas.width = 0;
         scratchCanvas.height = 0;
