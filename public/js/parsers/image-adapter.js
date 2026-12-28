@@ -208,7 +208,7 @@ export async function createImageBookAdapter(files, { onDimensionsUpdated } = {}
   }
 
   const abortCtrl = new AbortController();
-  const urlCache = createLruUrlCache(5);
+  const urlCache = createLruUrlCache(7);
 
   const firstDims = await probeImageDimensions(imageFiles[0]);
   const sourcePages = imageFiles.map((file, index) => ({
@@ -247,7 +247,7 @@ export async function createImageBookAdapter(files, { onDimensionsUpdated } = {}
 
   function ensureProbed(sourceIndex) {
     const start = Math.max(0, sourceIndex);
-    const end = Math.min(imageFiles.length, start + 3);
+    const end = Math.min(imageFiles.length, start + 5);
     for (let j = start; j < end; j++) {
       if (!sourcePages[j].probed) {
         void probeWindow(start, end);

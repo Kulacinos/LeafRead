@@ -167,11 +167,47 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
     });
   }
 
-  // Lightweight 1-at-a-time render queue so Webtoon doesn't run many PDF rasterizers in parallel
+  // Lightweight 1-at-a-time render queue so Webtoon and prerenders never run parallel PDF rasterizers
   let renderChain = Promise.resolve();
+  let activeBgTask = null;
+  let scratchCanvas = null;
+
+  function cancelBackgroundRender() {
+    if (activeBgTask) {
+      try {
+        activeBgTask.cancel();
+      } catch {
+        // Ignore cancel race
+      }
+      activeBgTask = null;
+    }
+  }
+
+  function computeRenderGeometry(baseVp, vPage, targetCssWidth, targetCssHeight, dprCap) {
+    const sliceW = baseVp.width * vPage.cropW;
+    const scaleX = targetCssWidth / Math.max(1, sliceW);
+    const scaleY = targetCssHeight / Math.max(1, baseVp.height);
+    const scale = Math.max(0.1, Math.min(scaleX, scaleY));
+
+    const vp = pageViewport(baseVp, scale);
+    const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, dprCap));
+    const cssW = Math.max(1, Math.round(targetCssWidth));
+    const cssH = Math.max(1, Math.round(vp.height));
+    const pxW = Math.max(1, Math.round(cssW * dpr));
+    const pxH = Math.max(1, Math.round(cssH * dpr));
+    const offsetX = -Math.round(vp.width * vPage.cropX * dpr);
+    return { scale, dpr, cssW, cssH, pxW, pxH, offsetX };
+  }
+
+  function pageViewport(baseVp, scale) {
+    return { width: baseVp.width * scale, height: baseVp.height * scale };
+  }
 
   function renderVirtualPageToCanvas(vPage, canvas, targetCssWidth, targetCssHeight, dprCap = 2) {
     if (abortCtrl.signal.aborted) return Promise.resolve();
+
+    // Foreground visible render always takes priority over background prerender
+    cancelBackgroundRender();
 
     // Cancel any previous in-flight render on this canvas immediately
     if (canvas._renderTask) {
@@ -198,33 +234,22 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
       }
 
       const baseVp = page.getViewport({ scale: 1 });
-      const sliceW = baseVp.width * vPage.cropW;
-      const scaleX = targetCssWidth / Math.max(1, sliceW);
-      const scaleY = targetCssHeight / Math.max(1, baseVp.height);
-      const scale = Math.max(0.1, Math.min(scaleX, scaleY));
+      const geom = computeRenderGeometry(baseVp, vPage, targetCssWidth, targetCssHeight, dprCap);
+      const vp = page.getViewport({ scale: geom.scale });
 
-      const vp = page.getViewport({ scale });
-      const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, dprCap));
-
-      const cssW = Math.max(1, Math.round(targetCssWidth));
-      const cssH = Math.max(1, Math.round(vp.height));
-      const pxW = Math.max(1, Math.round(cssW * dpr));
-      const pxH = Math.max(1, Math.round(cssH * dpr));
-
-      canvas.width = pxW;
-      canvas.height = pxH;
-      canvas.style.width = `${cssW}px`;
-      canvas.style.height = `${cssH}px`;
+      canvas.width = geom.pxW;
+      canvas.height = geom.pxH;
+      canvas.style.width = `${geom.cssW}px`;
+      canvas.style.height = `${geom.cssH}px`;
 
       const ctx = canvas.getContext('2d', { alpha: false });
       ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, pxW, pxH);
+      ctx.fillRect(0, 0, geom.pxW, geom.pxH);
 
-      const offsetX = -Math.round(vp.width * vPage.cropX * dpr);
       const task = page.render({
         canvasContext: ctx,
         viewport: vp,
-        transform: [dpr, 0, 0, dpr, offsetX, 0],
+        transform: [geom.dpr, 0, 0, geom.dpr, geom.offsetX, 0],
       });
       canvas._renderTask = task;
 
@@ -250,6 +275,74 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
     return renderChain;
   }
 
+  function renderVirtualPageToBitmap(vPage, targetCssWidth, targetCssHeight, dprCap = 2, signal = null) {
+    if (abortCtrl.signal.aborted || signal?.aborted) return Promise.resolve(null);
+
+    let result = null;
+    const run = async () => {
+      if (abortCtrl.signal.aborted || signal?.aborted) return null;
+
+      const page = await doc.getPage(vPage.sourceIndex + 1);
+      if (abortCtrl.signal.aborted || signal?.aborted) {
+        try { page.cleanup(); } catch {}
+        return null;
+      }
+
+      const baseVp = page.getViewport({ scale: 1 });
+      const geom = computeRenderGeometry(baseVp, vPage, targetCssWidth, targetCssHeight, dprCap);
+      const vp = page.getViewport({ scale: geom.scale });
+
+      if (!scratchCanvas) scratchCanvas = document.createElement('canvas');
+      scratchCanvas.width = geom.pxW;
+      scratchCanvas.height = geom.pxH;
+
+      const ctx = scratchCanvas.getContext('2d', { alpha: false });
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, geom.pxW, geom.pxH);
+
+      const task = page.render({
+        canvasContext: ctx,
+        viewport: vp,
+        transform: [geom.dpr, 0, 0, geom.dpr, geom.offsetX, 0],
+      });
+      activeBgTask = task;
+
+      try {
+        await task.promise;
+        if (abortCtrl.signal.aborted || signal?.aborted) return null;
+        if (typeof createImageBitmap === 'function') {
+          const bitmap = await createImageBitmap(scratchCanvas);
+          result = { kind: 'bitmap', bitmap, cssW: geom.cssW, cssH: geom.cssH, pxW: geom.pxW, pxH: geom.pxH };
+        } else {
+          const copy = document.createElement('canvas');
+          copy.width = geom.pxW;
+          copy.height = geom.pxH;
+          copy.getContext('2d', { alpha: false }).drawImage(scratchCanvas, 0, 0);
+          result = { kind: 'canvas', canvas: copy, cssW: geom.cssW, cssH: geom.cssH, pxW: geom.pxW, pxH: geom.pxH };
+        }
+      } catch (err) {
+        if (err?.name !== 'RenderingCancelledException') {
+          result = null;
+        }
+      } finally {
+        if (activeBgTask === task) activeBgTask = null;
+        if (scratchCanvas) {
+          scratchCanvas.width = 0;
+          scratchCanvas.height = 0;
+        }
+        try {
+          page.cleanup();
+        } catch {
+          // Ignore cleanup errors
+        }
+      }
+      return result;
+    };
+
+    renderChain = renderChain.then(run, run);
+    return renderChain;
+  }
+
   return {
     type: 'fixed',
     kind: 'pdf',
@@ -257,9 +350,17 @@ export async function createPdfAdapter(input, { onDimensionsUpdated } = {}) {
     sourcePages,
     toc,
     ensureProbed,
+    cancelBackgroundRender,
     renderVirtualPageToCanvas,
+    renderVirtualPageToBitmap,
     destroy() {
       abortCtrl.abort();
+      cancelBackgroundRender();
+      if (scratchCanvas) {
+        scratchCanvas.width = 0;
+        scratchCanvas.height = 0;
+        scratchCanvas = null;
+      }
       void probePromise;
       try {
         doc.cleanup();

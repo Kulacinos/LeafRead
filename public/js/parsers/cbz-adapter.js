@@ -17,7 +17,7 @@ export async function createCbzAdapter(file, { onDimensionsUpdated } = {}) {
   }
 
   const abortCtrl = new AbortController();
-  const urlCache = createLruUrlCache(5);
+  const urlCache = createLruUrlCache(7);
 
   async function extractEntryBlob(entry) {
     return zip.extractBlob(entry, guessMimeType(entry.name));
@@ -70,7 +70,7 @@ export async function createCbzAdapter(file, { onDimensionsUpdated } = {}) {
 
   function ensureProbed(sourceIndex) {
     const start = Math.max(0, sourceIndex);
-    const end = Math.min(imageEntries.length, start + 3);
+    const end = Math.min(imageEntries.length, start + 5);
     for (let j = start; j < end; j++) {
       if (!sourcePages[j].probed) {
         void probeWindow(start, end);

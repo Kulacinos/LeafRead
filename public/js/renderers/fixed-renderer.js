@@ -57,6 +57,217 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
   let renderGen = 0;
   let destroyed = false;
 
+  // Bounded prerender cache (current + 4 ahead + 1 behind = max 6 frames)
+  const MAX_CACHE_FRAMES = 6;
+  const frameCache = new Map();
+  const inFlightPrerenders = new Map();
+  let prerenderGen = 0;
+  let prerenderTimer = 0;
+  let prerenderIdleId = 0;
+  let prerenderAbort = null;
+
+  function makeFrameKey(vp, cssW, cssH) {
+    return `${vp.sourceIndex}:${vp.part}:${vp.cropX.toFixed(4)}:${vp.cropW.toFixed(4)}:${cssW}x${cssH}@${currentSettings.dprCap}`;
+  }
+
+  function disposeFrame(entry) {
+    if (!entry) return;
+    if (entry.bitmap && typeof entry.bitmap.close === 'function') {
+      try { entry.bitmap.close(); } catch {}
+    }
+    if (entry.canvas) {
+      entry.canvas.width = 0;
+      entry.canvas.height = 0;
+    }
+  }
+
+  function evictFarthestFrames() {
+    while (frameCache.size > MAX_CACHE_FRAMES) {
+      let worstKey = null;
+      let worstScore = -1;
+      for (const [k, entry] of frameCache.entries()) {
+        const diff = entry.vIndex - currentVirtualIndex;
+        // Slightly prefer evicting behind pages over upcoming pages on a tie
+        const score = Math.abs(diff) * 2 + (diff < 0 ? 1 : 0);
+        if (score > worstScore) {
+          worstScore = score;
+          worstKey = k;
+        }
+      }
+      if (!worstKey) break;
+      disposeFrame(frameCache.get(worstKey));
+      frameCache.delete(worstKey);
+    }
+  }
+
+  function cancelPrerenderLoop() {
+    prerenderGen++;
+    if (prerenderTimer) {
+      clearTimeout(prerenderTimer);
+      prerenderTimer = 0;
+    }
+    if (prerenderIdleId && typeof cancelIdleCallback === 'function') {
+      cancelIdleCallback(prerenderIdleId);
+      prerenderIdleId = 0;
+    }
+    if (prerenderAbort) {
+      prerenderAbort.abort();
+      prerenderAbort = null;
+    }
+    adapter.cancelBackgroundRender?.();
+  }
+
+  function clearFrameCache() {
+    cancelPrerenderLoop();
+    for (const entry of frameCache.values()) {
+      disposeFrame(entry);
+    }
+    frameCache.clear();
+    inFlightPrerenders.clear();
+  }
+
+  function waitIdle(ms) {
+    return new Promise((resolve) => {
+      prerenderTimer = setTimeout(() => {
+        prerenderTimer = 0;
+        if (typeof requestIdleCallback === 'function') {
+          prerenderIdleId = requestIdleCallback(
+            () => {
+              prerenderIdleId = 0;
+              resolve();
+            },
+            { timeout: 300 },
+          );
+        } else {
+          resolve();
+        }
+      }, ms);
+    });
+  }
+
+  // Single source of truth for slot sizes so prerender cache keys always match foreground renders
+  function computeSlotSizesForStep(step, stageRect) {
+    const isMobile = stageRect.width <= 768;
+    const padX = isMobile ? 0 : 12;
+    const padY = isMobile ? 0 : 12;
+    const availW = Math.max(120, Math.floor(stageRect.width) - padX * 2);
+    const availH = Math.max(160, Math.floor(stageRect.height) - padY * 2);
+
+    if (currentSettings.mode === 'single') {
+      const vp = step[0];
+      if (isMobile) {
+        const width = Math.max(120, Math.floor(stageRect.width));
+        const height = Math.max(1, Math.round((width * vp.height) / Math.max(1, vp.width)));
+        return [{ width, height }];
+      }
+      return [fitBox(vp.width, vp.height, availW, availH)];
+    }
+
+    if (currentSettings.mode === 'double') {
+      if (step.length === 1) {
+        return [fitBox(step[0].width, step[0].height, availW, availH)];
+      }
+      const spineGap = isMobile ? 2 : 6;
+      const halfAvailW = Math.max(80, (availW - spineGap) / 2);
+      return step.map((vp) => fitBox(vp.width, vp.height, halfAvailW, availH));
+    }
+
+    // fit-width
+    const vp = step[0];
+    const width = isMobile
+      ? Math.max(120, Math.floor(stageRect.width))
+      : Math.max(120, Math.min(availW, 980));
+    const height = Math.max(120, Math.round((width * vp.height) / Math.max(1, vp.width)));
+    return [{ width, height }];
+  }
+
+  function schedulePrerenderAhead(stepIdx) {
+    if (destroyed || document.hidden || currentSettings.mode === 'webtoon') return;
+    cancelPrerenderLoop();
+
+    const myGen = prerenderGen;
+    const abort = new AbortController();
+    prerenderAbort = abort;
+
+    const offsets = currentSettings.mode === 'double' ? [1, 2, -1] : [1, 2, 3, 4, -1];
+    const targetStepIndices = [];
+    for (const off of offsets) {
+      const idx = stepIdx + off;
+      if (idx >= 0 && idx < steps.length) targetStepIndices.push(idx);
+    }
+    if (!targetStepIndices.length) return;
+
+    void (async () => {
+      for (let i = 0; i < targetStepIndices.length; i++) {
+        await waitIdle(i === 0 ? 80 : 130);
+        if (destroyed || document.hidden || myGen !== prerenderGen || abort.signal.aborted) return;
+
+        const targetStep = steps[targetStepIndices[i]];
+        if (!targetStep?.length) continue;
+
+        const stageRect = stage.getBoundingClientRect();
+        if (stageRect.width < 40 || stageRect.height < 40) return;
+        const sizes = computeSlotSizesForStep(targetStep, stageRect);
+
+        for (let p = 0; p < targetStep.length; p++) {
+          if (destroyed || document.hidden || myGen !== prerenderGen || abort.signal.aborted) return;
+          const vp = targetStep[p];
+          const { width: cssW, height: cssH } = sizes[p];
+          const key = makeFrameKey(vp, cssW, cssH);
+
+          adapter.ensureProbed?.(vp.sourceIndex);
+          if (frameCache.has(key) || inFlightPrerenders.has(key)) continue;
+
+          if (adapter.kind === 'pdf' && adapter.renderVirtualPageToBitmap) {
+            const promise = adapter
+              .renderVirtualPageToBitmap(vp, cssW, cssH, currentSettings.dprCap, abort.signal)
+              .then((res) => {
+                inFlightPrerenders.delete(key);
+                if (!res) return null;
+                if (destroyed || myGen !== prerenderGen || abort.signal.aborted) {
+                  disposeFrame(res);
+                  return null;
+                }
+                const entry = { ...res, vIndex: vp.vIndex };
+                const prev = frameCache.get(key);
+                if (prev) disposeFrame(prev);
+                frameCache.set(key, entry);
+                evictFarthestFrames();
+                return entry;
+              })
+              .catch(() => {
+                inFlightPrerenders.delete(key);
+                return null;
+              });
+            inFlightPrerenders.set(key, promise);
+            await promise;
+          } else if (adapter.getPageImageUrl) {
+            const promise = adapter
+              .getPageImageUrl(vp.sourceIndex)
+              .then(async (url) => {
+                const img = new Image();
+                img.decoding = 'async';
+                img.src = url;
+                await img.decode().catch(() => {});
+                inFlightPrerenders.delete(key);
+                if (destroyed || myGen !== prerenderGen || abort.signal.aborted) return null;
+                const entry = { kind: 'image', url, img, cssW, cssH, vIndex: vp.vIndex };
+                frameCache.set(key, entry);
+                evictFarthestFrames();
+                return entry;
+              })
+              .catch(() => {
+                inFlightPrerenders.delete(key);
+                return null;
+              });
+            inFlightPrerenders.set(key, promise);
+            await promise;
+          }
+        }
+      }
+    })();
+  }
+
   function recomputeLayout() {
     virtualPages = buildVirtualPages(adapter.sourcePages, currentSettings);
     steps = buildDisplaySteps(virtualPages, currentSettings);
@@ -167,7 +378,33 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
     slot.dataset.vindex = String(vPage.vIndex);
     adapter.ensureProbed?.(vPage.sourceIndex);
 
+    const key = makeFrameKey(vPage, cssW, cssH);
+
     if (adapter.kind === 'pdf') {
+      // Check cached frame or reuse in-flight prerender for the exact page requested
+      let cached = frameCache.get(key);
+      if (!cached && inFlightPrerenders.has(key)) {
+        cached = await inFlightPrerenders.get(key);
+        if (gen !== renderGen || destroyed) return;
+      }
+
+      if (cached && (cached.bitmap || cached.canvas)) {
+        const canvas = document.createElement('canvas');
+        canvas.className = 'page-canvas';
+        canvas.width = cached.pxW;
+        canvas.height = cached.pxH;
+        canvas.style.width = `${cached.cssW}px`;
+        canvas.style.height = `${cached.cssH}px`;
+        const ctx = canvas.getContext('2d', { alpha: false });
+        ctx.drawImage(cached.bitmap || cached.canvas, 0, 0);
+        slot.innerHTML = '';
+        slot.appendChild(canvas);
+        // Refresh LRU recency
+        frameCache.delete(key);
+        frameCache.set(key, cached);
+        return;
+      }
+
       const canvas = document.createElement('canvas');
       canvas.className = 'page-canvas';
       slot.innerHTML = '';
@@ -180,13 +417,48 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
       }
       if (gen !== renderGen || destroyed) {
         releaseCanvas(canvas);
+        return;
+      }
+      // Snapshot visible page so flipping Back (Prev) is also 0ms instant
+      if (typeof createImageBitmap === 'function' && canvas.width > 0 && canvas.height > 0) {
+        try {
+          const bitmap = await createImageBitmap(canvas);
+          if (gen === renderGen && !destroyed) {
+            const old = frameCache.get(key);
+            if (old) disposeFrame(old);
+            frameCache.set(key, {
+              kind: 'bitmap',
+              bitmap,
+              cssW,
+              cssH,
+              pxW: canvas.width,
+              pxH: canvas.height,
+              vIndex: vPage.vIndex,
+            });
+            evictFarthestFrames();
+          } else {
+            bitmap.close();
+          }
+        } catch {
+          // Non-fatal snapshot skip
+        }
       }
     } else {
+      const cached = frameCache.get(key);
+      if (cached?.url) {
+        slot.innerHTML = '';
+        slot.appendChild(buildCroppedImageElement(cached.url, vPage));
+        frameCache.delete(key);
+        frameCache.set(key, cached);
+        return;
+      }
       try {
         const url = await adapter.getPageImageUrl(vPage.sourceIndex);
         if (gen !== renderGen || destroyed) return;
         slot.innerHTML = '';
         slot.appendChild(buildCroppedImageElement(url, vPage));
+        frameCache.set(key, { kind: 'image', url, cssW, cssH, vIndex: vPage.vIndex });
+        evictFarthestFrames();
       } catch (err) {
         console.error('Image load error:', err);
       }
@@ -202,10 +474,15 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
 
     const stageRect = stage.getBoundingClientRect();
     const isMobile = stageRect.width <= 768;
-    const padX = isMobile ? 0 : 12;
-    const padY = isMobile ? 0 : 12;
-    const availW = Math.max(120, Math.floor(stageRect.width) - padX * 2);
-    const availH = Math.max(160, Math.floor(stageRect.height) - padY * 2);
+    const sizes = computeSlotSizesForStep(step, stageRect);
+
+    // If none of this step's pages are already in-flight prerenders, cancel stale prerender work
+    const hasInFlightTarget = step.some((vp, idx) =>
+      inFlightPrerenders.has(makeFrameKey(vp, sizes[idx].width, sizes[idx].height)),
+    );
+    if (!hasInFlightTarget) {
+      cancelPrerenderLoop();
+    }
 
     const scroller = document.createElement('div');
     if (currentSettings.mode === 'fit-width') {
@@ -221,22 +498,14 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
     zoomTarget.className = 'zoom-target';
 
     if (currentSettings.mode === 'single') {
-      const vp = step[0];
       const slot = document.createElement('div');
       slot.className = 'page-slot page-filter-target';
       zoomTarget.appendChild(slot);
       scroller.appendChild(zoomTarget);
       stage.appendChild(scroller);
+      if (isMobile) scroller.scrollTop = 0;
       applyZoomTransform();
-      if (isMobile) {
-        const cssW = Math.max(120, Math.floor(stageRect.width));
-        const cssH = Math.max(1, Math.round((cssW * vp.height) / Math.max(1, vp.width)));
-        scroller.scrollTop = 0;
-        await mountVirtualPageIntoSlot(slot, vp, cssW, cssH, gen);
-      } else {
-        const fit = fitBox(vp.width, vp.height, availW, availH);
-        await mountVirtualPageIntoSlot(slot, vp, fit.width, fit.height, gen);
-      }
+      await mountVirtualPageIntoSlot(slot, step[0], sizes[0].width, sizes[0].height, gen);
     } else if (currentSettings.mode === 'double') {
       const spread = document.createElement('div');
       spread.className = 'spread-row';
@@ -245,8 +514,6 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
       }
 
       if (step.length === 1) {
-        const vp = step[0];
-        const fit = fitBox(vp.width, vp.height, availW, availH);
         const slot = document.createElement('div');
         slot.className = 'page-slot page-filter-target';
         spread.appendChild(slot);
@@ -254,12 +521,8 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
         scroller.appendChild(zoomTarget);
         stage.appendChild(scroller);
         applyZoomTransform();
-        await mountVirtualPageIntoSlot(slot, vp, fit.width, fit.height, gen);
+        await mountVirtualPageIntoSlot(slot, step[0], sizes[0].width, sizes[0].height, gen);
       } else {
-        const spineGap = isMobile ? 2 : 6;
-        const halfAvailW = Math.max(80, (availW - spineGap) / 2);
-        const fits = step.map((vp) => fitBox(vp.width, vp.height, halfAvailW, availH));
-        // Normalize heights gently if pages are similar
         const slots = step.map((_, idx) => {
           const s = document.createElement('div');
           s.className = `page-slot page-filter-target spread-page spread-page-${idx}`;
@@ -272,16 +535,11 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
         applyZoomTransform();
         await Promise.all(
           step.map((vp, idx) =>
-            mountVirtualPageIntoSlot(slots[idx], vp, fits[idx].width, fits[idx].height, gen),
+            mountVirtualPageIntoSlot(slots[idx], vp, sizes[idx].width, sizes[idx].height, gen),
           ),
         );
       }
     } else if (currentSettings.mode === 'fit-width') {
-      const vp = step[0];
-      const cssW = isMobile
-        ? Math.max(120, Math.floor(stageRect.width))
-        : Math.max(120, Math.min(availW, 980));
-      const cssH = Math.max(120, Math.round((cssW * vp.height) / Math.max(1, vp.width)));
       const slot = document.createElement('div');
       slot.className = 'page-slot page-filter-target';
       zoomTarget.appendChild(slot);
@@ -289,10 +547,12 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
       stage.appendChild(scroller);
       scroller.scrollTop = 0;
       applyZoomTransform();
-      await mountVirtualPageIntoSlot(slot, vp, cssW, cssH, gen);
+      await mountVirtualPageIntoSlot(slot, step[0], sizes[0].width, sizes[0].height, gen);
     }
 
+    if (gen !== renderGen || destroyed) return;
     emitState();
+    schedulePrerenderAhead(currentStepIndex);
   }
 
   async function renderWebtoonItem(el, gen) {
@@ -382,7 +642,7 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
       },
       {
         root: scroller,
-        rootMargin: '35% 0px 55% 0px',
+        rootMargin: '30% 0px 85% 0px',
         threshold: 0,
       },
     );
@@ -461,6 +721,7 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
     clearTimeout(resizeTimer);
     resizeTimer = setTimeout(() => {
       if (destroyed) return;
+      clearFrameCache();
       if (currentSettings.mode === 'webtoon') {
         // Resize canvases smoothly without losing scroll position
         const scroller = activeWrapper;
@@ -558,6 +819,7 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
           return;
         }
       }
+      clearFrameCache();
       renderCurrent();
     },
     onDimensionsUpdated() {
@@ -591,9 +853,11 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
           emitState();
         }
       } else if (activeChanged) {
+        clearFrameCache();
         void renderPaginatedView();
       } else {
         emitState();
+        schedulePrerenderAhead(currentStepIndex);
       }
     },
     setZoom(newZoom) {
@@ -617,6 +881,7 @@ export function createFixedRenderer({ stage, adapter, settings, onStateChange })
       destroyed = true;
       clearTimeout(resizeTimer);
       if (resizeObserver) resizeObserver.disconnect();
+      clearFrameCache();
       clearStage();
     },
   };
